@@ -298,6 +298,6 @@ public class NaturalIntentRouter {
     }
 
     private String stripWakePrefix(String text) {
-        return text.replaceFirst("(?i)^(?:hey\\s+jarvis|hi\\s+jarvis|jarvis)[,:\\s]+", "").trim();
+        return text.replaceFirst("(?i)^(?:(?:hey|hi|hello|halo|hai|ok|okay)\\s+)?jarvis[,:\\s]+", "").trim();
     }
 }
