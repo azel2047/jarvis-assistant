@@ -92,6 +92,36 @@ public class ApplicationLauncher {
         );
     }
 
+    public CommandOutcome openUrl(String url, String preferredBrowser, String actor) {
+        if (url == null || url.isBlank()) {
+            return new CommandOutcome(false, 1, "", "URL is empty");
+        }
+        String cleanUrl = url.trim();
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            cleanUrl = "https://" + cleanUrl;
+        }
+        var decision = permissionManager.authorize(
+                "open_application",
+                "Open URL '" + cleanUrl + "'",
+                "{\"url\":\"" + cleanUrl + "\"}",
+                actor
+        );
+        if (!decision.permitted()) {
+            return new CommandOutcome(false, 1, "", decision.reason());
+        }
+        if (preferredBrowser != null && !preferredBrowser.isBlank() && OSDetector.isMac()) {
+            CommandOutcome macBrowser = ProcessRunner.run(List.of("open", "-a", preferredBrowser, cleanUrl), 8);
+            if (macBrowser.success()) {
+                return new CommandOutcome(true, 0, "Opened " + cleanUrl + " in " + preferredBrowser, "");
+            }
+        }
+        CommandOutcome out = adapterRegistry.current().openPathOrUrl(cleanUrl);
+        if (out.success()) {
+            return new CommandOutcome(true, 0, "Opened " + cleanUrl, "");
+        }
+        return out;
+    }
+
     public CommandOutcome openProject(long userId, String projectName, String actor) {
         var decision = permissionManager.authorize(
                 "open_application",

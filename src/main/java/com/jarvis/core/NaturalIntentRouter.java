@@ -260,11 +260,71 @@ public class NaturalIntentRouter {
                 CommandOutcome out = systemControl.launcher().openStandardFolder(folderName, "OPERATOR");
                 return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
             }
+            Optional<DirectIntentOutcome> webOutcome = tryOpenWebsiteIntent(target);
+            if (webOutcome.isPresent()) {
+                return webOutcome.get();
+            }
             CommandOutcome out = systemControl.launcher().launchApplication(userId, target, "OPERATOR");
             return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
         }
 
         return new DirectIntentOutcome(false, null, false, "");
+    }
+
+    private Optional<DirectIntentOutcome> tryOpenWebsiteIntent(String rawTarget) {
+        String lower = rawTarget.toLowerCase(Locale.ROOT).trim();
+        String browser = null;
+        if (lower.contains("chrome")) {
+            browser = "Google Chrome";
+        } else if (lower.contains("safari")) {
+            browser = "Safari";
+        } else if (lower.contains("firefox")) {
+            browser = "Firefox";
+        }
+
+        // Strip trailing/leading browser qualifier like "di chrome", "in chrome", "on chrome", "chrome"
+        String sitePart = lower
+                .replaceAll("\\b(?:di|in|on|via|pakai|ke)\\s+(?:google\\s+)?(?:chrome|safari|firefox)\\b", "")
+                .replaceAll("\\b(?:google\\s+)?(?:chrome|safari|firefox)\\b", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+
+        // YouTube search e.g. "youtube cari lofi" / "youtube search lofi"
+        if (sitePart.startsWith("youtube ") || sitePart.startsWith("yt ")) {
+            String query = sitePart.replaceFirst("^(?:youtube|yt)\\s+(?:cari|search|play|putar)?\\s*", "").trim();
+            if (!query.isBlank()) {
+                String encoded = java.net.URLEncoder.encode(query, java.nio.charset.StandardCharsets.UTF_8);
+                String url = "https://www.youtube.com/results?search_query=" + encoded;
+                CommandOutcome out = systemControl.launcher().openUrl(url, browser != null ? browser : "Google Chrome", "OPERATOR");
+                return Optional.of(new DirectIntentOutcome(true, "open_application", out.success(), out.summary()));
+            }
+        }
+
+        String resolvedUrl = switch (sitePart) {
+            case "youtube", "yt" -> "https://www.youtube.com";
+            case "google" -> "https://www.google.com";
+            case "gmail", "email" -> "https://mail.google.com";
+            case "github" -> "https://github.com";
+            case "chatgpt" -> "https://chatgpt.com";
+            case "whatsapp web", "wa web" -> "https://web.whatsapp.com";
+            case "instagram", "ig" -> "https://www.instagram.com";
+            case "tiktok" -> "https://www.tiktok.com";
+            case "netflix" -> "https://www.netflix.com";
+            case "spotify web" -> "https://open.spotify.com";
+            default -> {
+                if (sitePart.startsWith("http://") || sitePart.startsWith("https://")
+                        || sitePart.matches("^[a-z0-9\\-]+\\.(com|org|net|io|id|dev|ai|co\\.id)(/.*)?$")) {
+                    yield sitePart;
+                }
+                yield null;
+            }
+        };
+
+        if (resolvedUrl != null) {
+            CommandOutcome out = systemControl.launcher().openUrl(resolvedUrl, browser, "OPERATOR");
+            return Optional.of(new DirectIntentOutcome(true, "open_application", out.success(), out.summary()));
+        }
+        return Optional.empty();
     }
 
     private String summarizeProjects() {
