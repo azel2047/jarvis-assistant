@@ -50,9 +50,12 @@ public class VoiceEngineService implements AutoCloseable {
     private final List<Runnable> turnCompletedListeners = new CopyOnWriteArrayList<>();
     private volatile Consumer<String> recognizedUtteranceHandler;
     private volatile Thread handsFreeThread;
+    private final java.util.concurrent.atomic.AtomicInteger handsFreeGeneration = new java.util.concurrent.atomic.AtomicInteger(0);
 
+    // Matches "Jarvis" plus common Indonesian/English SpeechRecognition phonetic variants ("Jarfis", "Javis", "Hello Service", etc.)
     private static final java.util.regex.Pattern WAKE_PHRASE_PATTERN = java.util.regex.Pattern.compile(
-            "(?i)\\b(?:(?:hey|hi|hello|halo|hai|ok|okay)\\s+)?jarvis\\b"
+            "(?i)(?:\\b(?:(?:hey|hi|hello|halo|hai|ok|okay|hei)\\s+)?(?:jarvis|jarfis|javis|jarbis|jarves|jarvi|charvis|darvis)\\b"
+                    + "|\\b(?:hey|hi|hello|halo|hai|hei|ok|okay)\\s+(?:service|servis|travis|davis|jafis)\\b)"
     );
 
     public VoiceEngineService(MicrophoneService microphoneService,
@@ -121,6 +124,7 @@ public class VoiceEngineService implements AutoCloseable {
      */
     public synchronized boolean setAlwaysListening(boolean enabled, double sensitivity) {
         this.alwaysListeningEnabled = enabled;
+        int gen = handsFreeGeneration.incrementAndGet();
         if (!enabled) {
             wakeWordDetector.stopListening();
             microphoneService.stopCurrentCapture();
@@ -144,23 +148,24 @@ public class VoiceEngineService implements AutoCloseable {
             this.alwaysListeningEnabled = false;
             return false;
         }
-        startBuiltInWakeWordLoop(sensitivity);
+        startBuiltInWakeWordLoop(sensitivity, gen);
         transitionState(VoicePipelineState.IDLE);
         return true;
     }
 
-    private void startBuiltInWakeWordLoop(double sensitivity) {
+    private void startBuiltInWakeWordLoop(double sensitivity, int myGen) {
         Thread existing = this.handsFreeThread;
         if (existing != null && existing.isAlive()) {
-            return;
+            microphoneService.stopCurrentCapture();
+            existing.interrupt();
         }
         // Higher sensitivity (0.1..0.95) -> lower RMS speech threshold (0.045 down to 0.015)
         double clampedSens = Math.max(0.1, Math.min(0.95, sensitivity));
         double rmsThreshold = 0.048 - (clampedSens * 0.032);
 
         Thread loop = new Thread(() -> {
-            log.info("Built-in Hands-Free Wake-Word Guard started (threshold={})", String.format("%.3f", rmsThreshold));
-            while (alwaysListeningEnabled && !Thread.currentThread().isInterrupted()) {
+            log.info("Built-in Hands-Free Wake-Word Guard started (gen={}, threshold={})", myGen, String.format("%.3f", rmsThreshold));
+            while (alwaysListeningEnabled && handsFreeGeneration.get() == myGen && !Thread.currentThread().isInterrupted()) {
                 try {
                     if (microphoneService.isMuted() || microphoneService.isPaused()
                             || ttsRegistry.isSpeaking()
@@ -171,9 +176,9 @@ public class VoiceEngineService implements AutoCloseable {
                     }
 
                     CaptureSessionResult cap = microphoneService.waitForSpeechAndCaptureToTempWav(
-                            7, rmsThreshold, () -> alwaysListeningEnabled, this::broadcastAudioLevel
+                            7, rmsThreshold, () -> alwaysListeningEnabled && handsFreeGeneration.get() == myGen, this::broadcastAudioLevel
                     );
-                    if (!alwaysListeningEnabled) {
+                    if (!alwaysListeningEnabled || handsFreeGeneration.get() != myGen) {
                         break;
                     }
                     if (!cap.success() || cap.wavPath() == null) {
@@ -197,7 +202,7 @@ public class VoiceEngineService implements AutoCloseable {
                     String heard = tr.text().trim();
                     var matcher = WAKE_PHRASE_PATTERN.matcher(heard);
                     if (!matcher.find()) {
-                        log.debug("Hands-free ignored non-wake speech: {}", heard);
+                        log.info("Hands-free ignored non-wake speech: '{}'", heard);
                         transitionState(VoicePipelineState.IDLE);
                         continue;
                     }
@@ -208,7 +213,7 @@ public class VoiceEngineService implements AutoCloseable {
                     String afterWake = heard.substring(matcher.end()).replaceFirst("^[,:;.!?\\s]+", "").trim();
                     if (!afterWake.isBlank()) {
                         // Single-shot: user spoke wake word + command together ("Hello Jarvis open YouTube")
-                        dispatchRecognizedUtterance(heard);
+                        dispatchRecognizedUtterance(afterWake);
                     } else {
                         // Two-step: user only said "Hello Jarvis" -> acknowledge and immediately listen for command
                         transitionState(VoicePipelineState.TEXT_TO_SPEECH);
@@ -230,8 +235,8 @@ public class VoiceEngineService implements AutoCloseable {
                     }
                 }
             }
-            log.info("Built-in Hands-Free Wake-Word Guard stopped.");
-        }, "jarvis-handsfree-wake");
+            log.info("Built-in Hands-Free Wake-Word Guard stopped (gen={}).", myGen);
+        }, "jarvis-handsfree-wake-" + myGen);
         loop.setDaemon(true);
         this.handsFreeThread = loop;
         loop.start();
