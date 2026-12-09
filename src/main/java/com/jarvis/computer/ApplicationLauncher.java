@@ -1,0 +1,168 @@
+package com.jarvis.computer;
+
+import com.jarvis.computer.OSAdapter.CommandOutcome;
+import com.jarvis.dao.ProjectTaskDao;
+import com.jarvis.dao.SettingsDao;
+import com.jarvis.model.ConfigModels.RegisteredApp;
+import com.jarvis.model.Project;
+import com.jarvis.security.PermissionManager;
+import com.jarvis.util.OSDetector;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Launches registered favorite applications, discovered platform binaries, project workspaces, and user folders,
+ * verifying actual launch execution.
+ */
+public class ApplicationLauncher {
+
+    private static final Map<String, List<String>> PLATFORM_COMMON_BINARIES = Map.of(
+            "google chrome", List.of("google-chrome", "chromium-browser", "chromium", "Google Chrome"),
+            "chrome", List.of("google-chrome", "chromium", "Google Chrome"),
+            "firefox", List.of("firefox", "Firefox"),
+            "intellij", List.of("idea", "intellij-idea-ultimate", "intellij-idea-community", "IntelliJ IDEA"),
+            "intellij idea", List.of("idea", "intellij-idea-ultimate", "IntelliJ IDEA"),
+            "vscode", List.of("code", "Visual Studio Code"),
+            "terminal", List.of("x-terminal-emulator", "gnome-terminal", "konsole", "Terminal", "wt.exe")
+    );
+
+    private final OSAdapterRegistry adapterRegistry;
+    private final SettingsDao settingsDao;
+    private final ProjectTaskDao projectDao;
+    private final PermissionManager permissionManager;
+
+    public ApplicationLauncher(OSAdapterRegistry adapterRegistry,
+                               SettingsDao settingsDao,
+                               ProjectTaskDao projectDao,
+                               PermissionManager permissionManager) {
+        this.adapterRegistry = adapterRegistry;
+        this.settingsDao = settingsDao;
+        this.projectDao = projectDao;
+        this.permissionManager = permissionManager;
+    }
+
+    public CommandOutcome launchApplication(long userId, String requestedName, String actor) {
+        if (requestedName == null || requestedName.isBlank()) {
+            return new CommandOutcome(false, 1, "", "Application name is empty");
+        }
+        var decision = permissionManager.authorize(
+                "open_application",
+                "Launch application '" + requestedName + "'",
+                "{\"app\":\"" + requestedName + "\"}",
+                actor
+        );
+        if (!decision.permitted()) {
+            return new CommandOutcome(false, 1, "", decision.reason());
+        }
+
+        // 1. Check user-configured application_registry in PostgreSQL
+        Optional<RegisteredApp> registered = findRegisteredApp(userId, requestedName);
+        if (registered.isPresent()) {
+            RegisteredApp app = registered.get();
+            String expandedPath = OSDetector.expandUserPath(app.executablePath());
+            List<String> args = (app.arguments() == null || app.arguments().isBlank())
+                    ? List.of()
+                    : Arrays.asList(app.arguments().trim().split("\\s+"));
+            return adapterRegistry.current().openApplication(expandedPath, args);
+        }
+
+        // 2. Try platform-known binary candidates
+        String key = requestedName.trim().toLowerCase(Locale.ROOT);
+        List<String> candidates = PLATFORM_COMMON_BINARIES.getOrDefault(key, List.of(requestedName.trim()));
+        CommandOutcome lastOutcome = null;
+        for (String candidate : candidates) {
+            lastOutcome = adapterRegistry.current().openApplication(candidate, List.of());
+            if (lastOutcome.success()) {
+                return new CommandOutcome(true, 0, "Verified launch of '" + candidate + "' (" + lastOutcome.stdout().trim() + ")", "");
+            }
+        }
+
+        return new CommandOutcome(
+                false,
+                lastOutcome != null ? lastOutcome.exitCode() : -1,
+                "",
+                "Application '" + requestedName + "' is not installed or registered on this system. You can register its executable path in System Control -> Application Registry."
+        );
+    }
+
+    public CommandOutcome openProject(long userId, String projectName, String actor) {
+        var decision = permissionManager.authorize(
+                "open_application",
+                "Open project '" + projectName + "'",
+                "{\"project\":\"" + projectName + "\"}",
+                actor
+        );
+        if (!decision.permitted()) {
+            return new CommandOutcome(false, 1, "", decision.reason());
+        }
+        if (projectDao != null) {
+            try {
+                Optional<Project> projOpt = projectDao.findProjectByName(userId, projectName);
+                if (projOpt.isPresent()) {
+                    Project proj = projOpt.get();
+                    Path root = Path.of(OSDetector.expandUserPath(proj.rootPath()));
+                    if (!Files.exists(root)) {
+                        return new CommandOutcome(false, 1, "", "Registered project path does not exist: " + root);
+                    }
+                    if (proj.ideCommand() != null && !proj.ideCommand().isBlank()) {
+                        return adapterRegistry.current().openApplication(proj.ideCommand(), List.of(root.toString()));
+                    }
+                    return adapterRegistry.current().openPathOrUrl(root.toString());
+                }
+            } catch (SQLException ignored) {
+            }
+        }
+        return new CommandOutcome(false, 1, "", "Project '" + projectName + "' is not registered yet.");
+    }
+
+    public CommandOutcome openStandardFolder(String folderKeyword, String actor) {
+        String home = System.getProperty("user.home", ".");
+        Path target = switch (folderKeyword.toLowerCase(Locale.ROOT)) {
+            case "downloads", "download", "unduhan" -> Path.of(home, "Downloads");
+            case "documents", "dokumen" -> Path.of(home, "Documents");
+            case "desktop" -> Path.of(home, "Desktop");
+            default -> Path.of(OSDetector.expandUserPath(folderKeyword));
+        };
+        var decision = permissionManager.authorize(
+                "open_application",
+                "Open folder " + target,
+                "{\"folder\":\"" + target + "\"}",
+                actor
+        );
+        if (!decision.permitted()) {
+            return new CommandOutcome(false, 1, "", decision.reason());
+        }
+        if (!Files.exists(target)) {
+            return new CommandOutcome(false, 1, "", "Directory does not exist on disk: " + target);
+        }
+        CommandOutcome opened = adapterRegistry.current().openPathOrUrl(target.toString());
+        if (opened.success()) {
+            return new CommandOutcome(true, 0, "Opened folder: " + target, "");
+        }
+        return new CommandOutcome(false, opened.exitCode(), "", "Verified folder exists at " + target + ", but desktop file manager could not open in current display session: " + opened.stderr());
+    }
+
+    private Optional<RegisteredApp> findRegisteredApp(long userId, String query) {
+        if (settingsDao == null) {
+            return Optional.empty();
+        }
+        try {
+            String q = query.trim().toLowerCase(Locale.ROOT);
+            String currentOs = OSDetector.current().name();
+            return settingsDao.listApplications(userId).stream()
+                    .filter(a -> "ALL".equalsIgnoreCase(a.osPlatform()) || currentOs.equalsIgnoreCase(a.osPlatform()))
+                    .filter(a -> a.appName().toLowerCase(Locale.ROOT).equals(q)
+                            || (a.aliasKeywords() != null && a.aliasKeywords().toLowerCase(Locale.ROOT).contains(q)))
+                    .findFirst();
+        } catch (SQLException e) {
+            return Optional.empty();
+        }
+    }
+}

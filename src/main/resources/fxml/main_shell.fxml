@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<BorderPane fx:id="rootShell"
+            xmlns="http://javafx.com/javafx/21"
+            xmlns:fx="http://javafx.com/fxml/1"
+            fx:controller="com.jarvis.controller.MainShellController"
+            styleClass="app-background"
+            prefWidth="1360" prefHeight="860">
+
+    <!-- Top Aerospace Telemetry Header -->
+    <top>
+        <HBox styleClass="top-telemetry-bar" alignment="CENTER_LEFT" spacing="12">
+            <VBox spacing="1">
+                <Label text="J.A.R.V.I.S" styleClass="brand-title"/>
+                <Label text="JUST A RATHER VERY INTELLIGENT SYSTEM" styleClass="brand-subtitle"/>
+            </VBox>
+
+            <Region HBox.hgrow="ALWAYS"/>
+
+            <Label fx:id="stateBadge" text="STATE: IDLE" styleClass="badge-pill"/>
+            <Label fx:id="providerBadge" text="AI: HYBRID" styleClass="badge-pill"/>
+            <Label fx:id="micPrivacyBadge" text="MIC: STANDBY" styleClass="badge-pill"/>
+            <Label fx:id="dbBadge" text="DB: CHECKING" styleClass="badge-pill"/>
+
+            <Button fx:id="btnGlobalMute" text="Mute Mic" onAction="#onToggleMicMute"/>
+            <Button fx:id="btnQuickCommand" text="Quick Cmd (Ctrl+K)" onAction="#onOpenQuickCommand"/>
+            <Button fx:id="btnNotifications" text="Alerts (0)" onAction="#onToggleNotifications"/>
+        </HBox>
+    </top>
+
+    <!-- Left 11-Screen Navigation Rail -->
+    <left>
+        <VBox fx:id="navRail" styleClass="nav-rail" spacing="4" prefWidth="218">
+            <Label text="SYSTEM MODULES (ALT+1..0)" styleClass="brand-subtitle"/>
+            <Button fx:id="navMainCore" text="01  Main AI Core" maxWidth="Infinity" styleClass="nav-button" onAction="#showMainCore"/>
+            <Button fx:id="navConversations" text="02  Conversation Center" maxWidth="Infinity" styleClass="nav-button" onAction="#showConversations"/>
+            <Button fx:id="navMemory" text="03  Memory Center" maxWidth="Infinity" styleClass="nav-button" onAction="#showMemory"/>
+            <Button fx:id="navSystem" text="04  System Control" maxWidth="Infinity" styleClass="nav-button" onAction="#showSystemControl"/>
+            <Button fx:id="navAutomation" text="05  Automation Center" maxWidth="Infinity" styleClass="nav-button" onAction="#showAutomation"/>
+            <Button fx:id="navVision" text="06  Computer Vision" maxWidth="Infinity" styleClass="nav-button" onAction="#showVision"/>
+            <Button fx:id="navIntelligence" text="07  Intelligence Center" maxWidth="Infinity" styleClass="nav-button" onAction="#showIntelligence"/>
+            <Button fx:id="navAiConfig" text="08  AI Configuration" maxWidth="Infinity" styleClass="nav-button" onAction="#showAiConfig"/>
+            <Button fx:id="navVoiceLab" text="09  Voice Lab" maxWidth="Infinity" styleClass="nav-button" onAction="#showVoiceLab"/>
+            <Button fx:id="navSecurity" text="10  Security Center" maxWidth="Infinity" styleClass="nav-button" onAction="#showSecurity"/>
+            <Button fx:id="navSettings" text="11  Settings" maxWidth="Infinity" styleClass="nav-button" onAction="#showSettings"/>
+
+            <Region VBox.vgrow="ALWAYS"/>
+            <VBox styleClass="surface-alt-panel" spacing="4">
+                <Label text="PRIVACY &amp; VAULT POSTURE" styleClass="brand-subtitle"/>
+                <Label fx:id="privacyFooterLabel" text="Local Wake-Word • Zero Cloud Audio" wrapText="true" styleClass="muted-label"/>
+            </VBox>
+        </VBox>
+    </left>
+
+    <!-- Dynamic Responsive Screen Viewport -->
+    <center>
+        <ScrollPane fitToWidth="true" fitToHeight="true" styleClass="viewport-scroll">
+            <StackPane fx:id="contentHost" styleClass="app-background"/>
+        </ScrollPane>
+    </center>
+
+    <!-- Bottom Live Telemetry & Voice Feedback Strip -->
+    <bottom>
+        <HBox styleClass="bottom-status-strip" alignment="CENTER_LEFT" spacing="16">
+            <Label fx:id="voicePipelineStripLabel" text="VOICE PIPELINE: IDLE" styleClass="strip-telemetry"/>
+            <Label text="•" styleClass="muted-label"/>
+            <Label fx:id="vaultBackendStripLabel" text="CREDENTIALS: CHECKING" styleClass="strip-telemetry"/>
+            <Region HBox.hgrow="ALWAYS"/>
+            <Label fx:id="platformStripLabel" text="PLATFORM: DETECTING" styleClass="muted-label"/>
+        </HBox>
+    </bottom>
+</BorderPane>

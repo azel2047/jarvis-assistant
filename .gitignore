@@ -1,0 +1,29 @@
+# Maven & Packaging Outputs
+target/
+dist/
+dependency-reduced-pom.xml
+
+# Environment & Secrets (NEVER commit credentials or vaults)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.enc.json
+vault*
+
+# Python Voice Sidecar Virtualenv & Cache
+voice-engine/.venv/
+**/__pycache__/
+*.pyc
+
+# Ephemeral Audio, Logs & Screenshots
+*.wav
+*.log
+screenshots/
+
+# IDE Metadata
+.idea/
+*.iml
+.vscode/
+.DS_Store

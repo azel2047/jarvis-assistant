@@ -1,0 +1,303 @@
+package com.jarvis.core;
+
+import com.jarvis.ai.AIProviderRegistry;
+import com.jarvis.automation.AutomationEngine;
+import com.jarvis.computer.FileManagementService.FileMetadata;
+import com.jarvis.computer.OSAdapter.CommandOutcome;
+import com.jarvis.computer.SystemControlService;
+import com.jarvis.computer.vision.ScreenCaptureService;
+import com.jarvis.computer.vision.VisualAnalysisService;
+import com.jarvis.dao.ProjectTaskDao;
+import com.jarvis.intelligence.IntelligenceAdapters.SearchReport;
+import com.jarvis.intelligence.IntelligenceAdapters.SearchSnippet;
+import com.jarvis.intelligence.IntelligenceAdapters.WeatherReport;
+import com.jarvis.intelligence.IntelligenceService;
+import com.jarvis.memory.MemoryService;
+import com.jarvis.model.AIMode;
+import com.jarvis.model.MemoryItem;
+import com.jarvis.model.Project;
+import com.jarvis.model.Reminder;
+import com.jarvis.model.Workflow;
+import com.jarvis.model.Workflow.WorkflowExecution;
+
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Deterministic bilingual (English & Indonesian) command & intent processor.
+ * Executes verified system actions, workflows, memory persistence, screen analysis, reminders,
+ * and AI mode switches directly so J.A.R.V.I.S remains reliable even when offline.
+ */
+public class NaturalIntentRouter {
+
+    private static final Pattern VOLUME_PATTERN = Pattern.compile("(?i)(?:set\\s+volume\\s+(?:to\\s+)?|atur\\s+volume\\s+(?:ke\\s+)?)(\\d{1,3})\\s*(?:%|percent|persen)?");
+    private static final Pattern FILE_SEARCH_PATTERN = Pattern.compile("(?i)(?:search\\s+for\\s+(?:a\\s+)?file\\s+(?:named|called)\\s+|cari\\s+file\\s+(?:bernama\\s+)?)([\\w.\\-]+)");
+    private static final Pattern OPEN_PROJECT_PATTERN = Pattern.compile("(?i)(?:open\\s+(?:my\\s+)?|buka\\s+proyek\\s+)([a-zA-Z0-9_\\-]+)\\s+project");
+    private static final Pattern OPEN_APP_PATTERN = Pattern.compile("(?i)^(?:hey\\s+jarvis[,\\s]+|jarvis[,\\s]+)?(?:please\\s+|tolong\\s+)?(?:open|launch|buka|jalankan)\\s+(.+)$");
+    private static final Pattern WEB_SEARCH_PATTERN = Pattern.compile("(?i)(?:search\\s+the\\s+web\\s+for|search\\s+for|cari\\s+di\\s+web\\s+tentang|cari\\s+informasi)\\s+(.+)");
+    private static final Pattern WEATHER_PATTERN = Pattern.compile("(?i)(?:weather\\s+in|what(?:'s|\\s+is)\\s+the\\s+weather(?:\\s+in)?|cuaca\\s+di)\\s*([a-zA-Z\\s]*)");
+
+    public record DirectIntentOutcome(boolean handled, String toolName, boolean toolSuccess, String responseText) {
+    }
+
+    private final long userId;
+    private final AIProviderRegistry aiRegistry;
+    private final SystemControlService systemControl;
+    private final ScreenCaptureService screenCapture;
+    private final VisualAnalysisService visualAnalysis;
+    private final AutomationEngine automationEngine;
+    private final MemoryService memoryService;
+    private final IntelligenceService intelligenceService;
+    private final ProjectTaskDao projectTaskDao;
+
+    public NaturalIntentRouter(long userId,
+                               AIProviderRegistry aiRegistry,
+                               SystemControlService systemControl,
+                               ScreenCaptureService screenCapture,
+                               VisualAnalysisService visualAnalysis,
+                               AutomationEngine automationEngine,
+                               MemoryService memoryService,
+                               IntelligenceService intelligenceService,
+                               ProjectTaskDao projectTaskDao) {
+        this.userId = userId;
+        this.aiRegistry = aiRegistry;
+        this.systemControl = systemControl;
+        this.screenCapture = screenCapture;
+        this.visualAnalysis = visualAnalysis;
+        this.automationEngine = automationEngine;
+        this.memoryService = memoryService;
+        this.intelligenceService = intelligenceService;
+        this.projectTaskDao = projectTaskDao;
+    }
+
+    public DirectIntentOutcome tryHandleDirectIntent(String rawInput) {
+        if (rawInput == null || rawInput.isBlank()) {
+            return new DirectIntentOutcome(false, null, false, "");
+        }
+        String cleaned = stripWakePrefix(rawInput.trim());
+        String lower = cleaned.toLowerCase(Locale.ROOT);
+
+        // 1. AI Mode switching
+        if (lower.contains("switch to ollama cloud") || lower.contains("use ollama cloud")) {
+            aiRegistry.setActiveCloudProviderId("ollama-cloud");
+            aiRegistry.setCurrentMode(AIMode.CLOUD);
+            return new DirectIntentOutcome(true, "ai_mode_switch", true,
+                    "Switched to CLOUD AI mode targeting Ollama Cloud (" + aiRegistry.activeProviderSummary() + ").");
+        }
+        if (lower.contains("switch to local ai") || lower.contains("mode lokal") || lower.equals("local mode")) {
+            aiRegistry.setCurrentMode(AIMode.LOCAL);
+            return new DirectIntentOutcome(true, "ai_mode_switch", true,
+                    "Switched to LOCAL AI mode. All inference requests will stay strictly on your local Ollama runtime.");
+        }
+        if (lower.contains("switch to cloud ai") || lower.contains("mode cloud")) {
+            aiRegistry.setCurrentMode(AIMode.CLOUD);
+            return new DirectIntentOutcome(true, "ai_mode_switch", true,
+                    "Switched to CLOUD AI mode (" + aiRegistry.activeProviderSummary() + ").");
+        }
+        if (lower.contains("switch to hybrid") || lower.contains("mode hybrid")) {
+            aiRegistry.setCurrentMode(AIMode.HYBRID);
+            return new DirectIntentOutcome(true, "ai_mode_switch", true,
+                    "Switched to HYBRID AI routing mode.");
+        }
+
+        // 2. Explicit memory storage ("Remember that...", "Ingat bahwa...")
+        Optional<MemoryItem> savedMem = memoryService.tryExtractAndSave(userId, rawInput);
+        if (savedMem.isPresent()) {
+            MemoryItem m = savedMem.get();
+            return new DirectIntentOutcome(true, "memory_store", true,
+                    "Understood. Stored in Personal Memory under [" + m.category().displayName() + "]: \"" + m.content() + "\".");
+        }
+
+        // 3. Automation Workflow matching ("prepare my development environment", "prepare my workspace")
+        if (lower.contains("prepare my development environment") || lower.contains("prepare my workspace")
+                || lower.contains("siapkan lingkungan pengembangan")) {
+            Optional<Workflow> wf = automationEngine.workflows().findMatchingWorkflow(userId, "Prepare Development Environment");
+            if (wf.isPresent()) {
+                WorkflowExecution exec = automationEngine.runWorkflow(wf.get(), "VOICE_OR_CHAT");
+                boolean ok = "COMPLETED".equals(exec.status());
+                return new DirectIntentOutcome(true, "execute_workflow", ok,
+                        "Workflow '" + wf.get().name() + "' finished with status " + exec.status()
+                                + " (" + exec.stepsCompleted() + "/" + exec.totalSteps() + " steps verified).\n\n" + exec.executionLog());
+            }
+        }
+        Optional<Workflow> customWf = automationEngine.workflows().findMatchingWorkflow(userId, cleaned);
+        if (customWf.isPresent() && (lower.startsWith("run workflow") || lower.startsWith("execute workflow") || lower.equals(customWf.get().triggerPhrase()))) {
+            WorkflowExecution exec = automationEngine.runWorkflow(customWf.get(), "VOICE_OR_CHAT");
+            return new DirectIntentOutcome(true, "execute_workflow", "COMPLETED".equals(exec.status()),
+                    "Workflow '" + customWf.get().name() + "' status: " + exec.status() + "\n" + exec.executionLog());
+        }
+
+        // 4. Volume control ("Set volume to 40 percent")
+        Matcher volMatcher = VOLUME_PATTERN.matcher(cleaned);
+        if (volMatcher.find()) {
+            int pct = Integer.parseInt(volMatcher.group(1));
+            CommandOutcome out = systemControl.volume().setVolume(pct, "OPERATOR");
+            return new DirectIntentOutcome(true, "set_volume", out.success(), out.summary());
+        }
+
+        // 5. CPU / System telemetry ("What's my CPU usage?", "Show me the current system information")
+        if (lower.contains("cpu usage") || lower.contains("system information") || lower.contains("ram usage")
+                || lower.contains("penggunaan cpu") || lower.contains("informasi sistem")) {
+            var telemetry = systemControl.systemInfo().captureTelemetry();
+            return new DirectIntentOutcome(true, "system_info", true, telemetry.formattedSummary());
+        }
+
+        // 6. Screen capture & Visual analysis ("Take a screenshot", "Analyze my screen", "kenapa error ini?")
+        if (lower.contains("take a screenshot") || lower.contains("ambil tangkapan layar")) {
+            var cap = screenCapture.captureFullScreen(true, "OPERATOR");
+            String msg = cap.success()
+                    ? "Screenshot captured and saved to " + cap.imagePath() + " (" + cap.width() + "x" + cap.height() + ")."
+                    : "Screenshot failed: " + cap.message();
+            return new DirectIntentOutcome(true, "capture_screen", cap.success(), msg);
+        }
+        if (lower.contains("analyze my screen") || lower.contains("kenapa error ini") || lower.contains("analisis layar")) {
+            String analysis = visualAnalysis.analyzeLiveScreen(cleaned, false, "OPERATOR");
+            return new DirectIntentOutcome(true, "capture_screen", !analysis.startsWith("Unable to analyze"), analysis);
+        }
+
+        // 7. Lock workstation & Close active application
+        if (lower.equals("lock my computer") || lower.equals("lock workstation") || lower.equals("kunci komputer saya")) {
+            CommandOutcome out = systemControl.windows().lockWorkstation("OPERATOR");
+            return new DirectIntentOutcome(true, "lock_workstation", out.success(), out.summary());
+        }
+        if (lower.equals("close the active application") || lower.equals("close active window") || lower.equals("tutup aplikasi aktif")) {
+            CommandOutcome out = systemControl.windows().closeActiveApplication("OPERATOR");
+            return new DirectIntentOutcome(true, "close_application", out.success(), out.summary());
+        }
+
+        // 8. File search ("Search for a file named report.pdf")
+        Matcher fileSearch = FILE_SEARCH_PATTERN.matcher(cleaned);
+        if (fileSearch.find()) {
+            String fileName = fileSearch.group(1);
+            Path home = Path.of(System.getProperty("user.home", "."));
+            List<FileMetadata> matches = systemControl.files().searchFiles(home, fileName, 4, 15, "OPERATOR");
+            if (matches.isEmpty()) {
+                return new DirectIntentOutcome(true, "search_files", true,
+                        "Searched " + home + " (depth 4): no files matching '" + fileName + "' were found.");
+            }
+            StringBuilder sb = new StringBuilder("Found ").append(matches.size()).append(" matching file(s):\n");
+            for (FileMetadata fm : matches) {
+                sb.append("• ").append(fm.path()).append(" (").append(fm.sizeBytes()).append(" bytes)\n");
+            }
+            return new DirectIntentOutcome(true, "search_files", true, sb.toString().trim());
+        }
+
+        // 9. Summarize current projects
+        if (lower.contains("summarize my current projects") || lower.contains("ringkas proyek saya")) {
+            return new DirectIntentOutcome(true, "list_projects", true, summarizeProjects());
+        }
+
+        // 10. Create reminder ("create a reminder for tomorrow...")
+        if (lower.startsWith("create a reminder") || lower.startsWith("remind me") || lower.startsWith("buat pengingat")) {
+            OffsetDateTime due = lower.contains("tomorrow") || lower.contains("besok")
+                    ? OffsetDateTime.now().plusDays(1)
+                    : OffsetDateTime.now().plusHours(1);
+            Reminder r = intelligenceService.createReminder(userId, cleaned, "Created via JARVIS assistant", due, "NONE");
+            return new DirectIntentOutcome(true, "manage_reminder", true,
+                    "Reminder scheduled (#" + r.id() + "): \"" + r.title() + "\" for " + r.remindAt() + ".");
+        }
+
+        // 11. Web search & Weather
+        Matcher webMatcher = WEB_SEARCH_PATTERN.matcher(cleaned);
+        if (webMatcher.find()) {
+            String q = webMatcher.group(1).trim();
+            SearchReport report = intelligenceService.searchWeb(q);
+            if (!report.available()) {
+                return new DirectIntentOutcome(true, "web_intelligence", false, report.statusNote());
+            }
+            if (report.results().isEmpty()) {
+                return new DirectIntentOutcome(true, "web_intelligence", true, report.statusNote());
+            }
+            StringBuilder sb = new StringBuilder("Web Intelligence Results for '").append(q).append("':\n");
+            for (SearchSnippet s : report.results()) {
+                sb.append("• [").append(s.source()).append(" @ ").append(s.retrievedAt()).append("] ")
+                        .append(s.title()).append(" — ").append(s.summary());
+                if (!s.url().isBlank()) {
+                    sb.append(" (").append(s.url()).append(")");
+                }
+                sb.append("\n");
+            }
+            return new DirectIntentOutcome(true, "web_intelligence", true, sb.toString().trim());
+        }
+
+        Matcher wxMatcher = WEATHER_PATTERN.matcher(cleaned);
+        if (wxMatcher.matches()) {
+            String city = wxMatcher.group(1).trim();
+            WeatherReport wx = intelligenceService.getWeather(city);
+            if (!wx.available()) {
+                return new DirectIntentOutcome(true, "web_intelligence", false, wx.statusNote());
+            }
+            return new DirectIntentOutcome(true, "web_intelligence", true,
+                    String.format("Weather in %s: %.1f°C, %s, Wind %.1f km/h (Source: %s @ %s)",
+                            wx.locationName(), wx.temperatureCelsius(), wx.conditionDescription(),
+                            wx.windSpeedKmh(), wx.sourceName(), wx.retrievedAt()));
+        }
+
+        // 12. Open project / folder / application
+        Matcher projMatcher = OPEN_PROJECT_PATTERN.matcher(cleaned);
+        if (projMatcher.find()) {
+            String projName = projMatcher.group(1);
+            CommandOutcome out = systemControl.launcher().openProject(userId, projName, "OPERATOR");
+            return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
+        }
+
+        if (lower.contains("open my downloads folder") || lower.contains("open downloads") || lower.contains("buka folder downloads")) {
+            CommandOutcome out = systemControl.launcher().openStandardFolder("downloads", "OPERATOR");
+            return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
+        }
+
+        Matcher openAppMatcher = OPEN_APP_PATTERN.matcher(cleaned);
+        if (openAppMatcher.matches()) {
+            String target = openAppMatcher.group(1).replaceAll("[.!?]+$", "").trim();
+            if (target.toLowerCase(Locale.ROOT).endsWith(" folder")) {
+                String folderName = target.substring(0, target.length() - " folder".length()).replace("my ", "").trim();
+                CommandOutcome out = systemControl.launcher().openStandardFolder(folderName, "OPERATOR");
+                return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
+            }
+            CommandOutcome out = systemControl.launcher().launchApplication(userId, target, "OPERATOR");
+            return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
+        }
+
+        return new DirectIntentOutcome(false, null, false, "");
+    }
+
+    private String summarizeProjects() {
+        if (projectTaskDao != null) {
+            try {
+                List<Project> projects = projectTaskDao.listProjects(userId);
+                if (!projects.isEmpty()) {
+                    StringBuilder sb = new StringBuilder("Registered Operator Projects (" + projects.size() + "):\n");
+                    for (Project p : projects) {
+                        sb.append("• ").append(p.name()).append(" [").append(p.status()).append("] — ")
+                                .append(p.rootPath());
+                        if (p.description() != null && !p.description().isBlank()) {
+                            sb.append(" (").append(p.description()).append(")");
+                        }
+                        sb.append("\n");
+                    }
+                    return sb.toString().trim();
+                }
+            } catch (SQLException ignored) {
+            }
+        }
+        List<MemoryItem> projMemories = memoryService.searchMemories(userId, "project");
+        if (!projMemories.isEmpty()) {
+            StringBuilder sb = new StringBuilder("Projects found in Personal Memory:\n");
+            for (MemoryItem m : projMemories) {
+                sb.append("• ").append(m.memoryKey()).append(": ").append(m.content()).append("\n");
+            }
+            return sb.toString().trim();
+        }
+        return "No active projects are registered yet. You can add projects in PostgreSQL or tell me: 'Remember that my ORBIT project uses Java 21 and PostgreSQL.'";
+    }
+
+    private String stripWakePrefix(String text) {
+        return text.replaceFirst("(?i)^(?:hey\\s+jarvis|hi\\s+jarvis|jarvis)[,:\\s]+", "").trim();
+    }
+}
