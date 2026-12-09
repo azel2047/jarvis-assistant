@@ -52,6 +52,7 @@ public class ToolPermissionRegistry {
         registerDefault("run_shell_command", "Execute a shell command on the host OS", RiskLevel.HIGH, true);
         registerDefault("change_security_settings", "Modify tool permissions or security policies", RiskLevel.HIGH, true);
         registerDefault("external_publish", "Send external messages or transfer sensitive content", RiskLevel.HIGH, true);
+        registerDefault("send_whatsapp", "Send a WhatsApp message to a contact or phone number via WhatsApp Desktop", RiskLevel.HIGH, true);
     }
 
     private void registerDefault(String toolName, String description, RiskLevel risk, boolean confirm) {

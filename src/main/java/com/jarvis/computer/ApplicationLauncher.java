@@ -122,6 +122,129 @@ public class ApplicationLauncher {
         return out;
     }
 
+    /**
+     * Sends a WhatsApp message by contact name or phone number via WhatsApp Desktop (macOS) after mandatory
+     * HIGH-risk operator confirmation. Never claims success if macOS Accessibility permission or WhatsApp fails.
+     */
+    public CommandOutcome sendWhatsAppMessage(String recipient, String message, String actor) {
+        if (recipient == null || recipient.isBlank() || message == null || message.isBlank()) {
+            return new CommandOutcome(false, 1, "", "Recipient contact name/number and message text are both required.");
+        }
+        String cleanRecipient = recipient.trim();
+        String cleanMessage = message.trim();
+
+        var decision = permissionManager.authorize(
+                "send_whatsapp",
+                "Send WhatsApp message to '" + cleanRecipient + "'",
+                "{\"recipient\":\"" + cleanRecipient.replace("\"", "'")
+                        + "\",\"message\":\"" + cleanMessage.replace("\"", "'") + "\"}",
+                actor
+        );
+        if (!decision.permitted()) {
+            return new CommandOutcome(false, 1, "", "WhatsApp send cancelled/denied: " + decision.reason());
+        }
+
+        if (!OSDetector.isMac()) {
+            return new CommandOutcome(false, 1, "",
+                    "Contact-name WhatsApp Desktop automation is currently implemented for macOS WhatsApp Desktop.");
+        }
+
+        // Check if recipient is a phone number (e.g. 0812..., +62812..., 62812...)
+        String digitsOnly = cleanRecipient.replaceAll("[\\s\\-()+]", "");
+        boolean isPhone = digitsOnly.matches("\\d{8,15}");
+        if (isPhone) {
+            if (digitsOnly.startsWith("0")) {
+                digitsOnly = "62" + digitsOnly.substring(1);
+            }
+            String encodedMsg = java.net.URLEncoder.encode(cleanMessage, java.nio.charset.StandardCharsets.UTF_8)
+                    .replace("+", "%20");
+            String waUri = "whatsapp://send?phone=" + digitsOnly + "&text=" + encodedMsg;
+            CommandOutcome openRes = ProcessRunner.run(List.of("open", waUri), 8);
+            if (!openRes.success()) {
+                return new CommandOutcome(false, openRes.exitCode(), "", "Failed to open WhatsApp URI: " + openRes.stderr());
+            }
+            String sendScript = """
+                    delay 1.8
+                    tell application "WhatsApp" to activate
+                    delay 0.4
+                    tell application "System Events"
+                        key code 36
+                    end tell
+                    """;
+            CommandOutcome sendRes = ProcessRunner.run(List.of("osascript", "-e", sendScript), 12);
+            if (!sendRes.success()) {
+                return new CommandOutcome(false, sendRes.exitCode(), "", formatMacAccessibilityError(sendRes.stderr()));
+            }
+            return new CommandOutcome(true, 0,
+                    "Pesan WhatsApp berhasil dikirim ke " + cleanRecipient + ": \"" + cleanMessage + "\"", "");
+        }
+
+        // Contact-name flow on macOS WhatsApp Desktop using pbcopy + AppleScript UI automation
+        if (!copyToMacClipboard(cleanRecipient)) {
+            return new CommandOutcome(false, 1, "", "Failed to copy contact name to macOS clipboard via pbcopy.");
+        }
+        String searchAndOpenChat = """
+                tell application "WhatsApp" to activate
+                delay 0.7
+                tell application "System Events"
+                    keystroke "f" using command down
+                    delay 0.4
+                    keystroke "a" using command down
+                    keystroke "v" using command down
+                    delay 1.3
+                    key code 125
+                    delay 0.3
+                    key code 36
+                    delay 0.6
+                end tell
+                """;
+        CommandOutcome step1 = ProcessRunner.run(List.of("osascript", "-e", searchAndOpenChat), 15);
+        if (!step1.success()) {
+            return new CommandOutcome(false, step1.exitCode(), "", formatMacAccessibilityError(step1.stderr()));
+        }
+
+        if (!copyToMacClipboard(cleanMessage)) {
+            return new CommandOutcome(false, 1, "", "Opened chat for '" + cleanRecipient + "' but failed to copy message to clipboard.");
+        }
+        String pasteAndSend = """
+                tell application "WhatsApp" to activate
+                delay 0.3
+                tell application "System Events"
+                    keystroke "v" using command down
+                    delay 0.35
+                    key code 36
+                end tell
+                """;
+        CommandOutcome step2 = ProcessRunner.run(List.of("osascript", "-e", pasteAndSend), 12);
+        if (!step2.success()) {
+            return new CommandOutcome(false, step2.exitCode(), "", formatMacAccessibilityError(step2.stderr()));
+        }
+
+        return new CommandOutcome(true, 0,
+                "Pesan WhatsApp terkirim ke kontak '" + cleanRecipient + "': \"" + cleanMessage + "\"", "");
+    }
+
+    private boolean copyToMacClipboard(String text) {
+        try {
+            Process p = new ProcessBuilder("pbcopy").start();
+            try (java.io.OutputStream os = p.getOutputStream()) {
+                os.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return p.waitFor(4, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private String formatMacAccessibilityError(String stderr) {
+        String err = stderr == null ? "" : stderr.trim();
+        if (err.contains("1002") || err.contains("1719") || err.toLowerCase(Locale.ROOT).contains("assistive")) {
+            return "macOS memblokir kontrol keyboard otomatis. Aktifkan izin di: "
+                    + "System Settings -> Privacy & Security -> Accessibility -> centang Terminal (lalu coba lagi). Detail: " + err;
+        }
+        return "Gagal mengirim pesan WhatsApp via macOS automation: " + err;
+    }
+
     public CommandOutcome openProject(long userId, String projectName, String actor) {
         var decision = permissionManager.authorize(
                 "open_application",

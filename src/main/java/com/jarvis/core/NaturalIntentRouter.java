@@ -252,6 +252,11 @@ public class NaturalIntentRouter {
             return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
         }
 
+        Optional<DirectIntentOutcome> waOutcome = trySendWhatsAppIntent(cleaned);
+        if (waOutcome.isPresent()) {
+            return waOutcome.get();
+        }
+
         Matcher openAppMatcher = OPEN_APP_PATTERN.matcher(cleaned);
         if (openAppMatcher.matches()) {
             String target = openAppMatcher.group(1).replaceAll("[.!?]+$", "").trim();
@@ -269,6 +274,44 @@ public class NaturalIntentRouter {
         }
 
         return new DirectIntentOutcome(false, null, false, "");
+    }
+
+    private Optional<DirectIntentOutcome> trySendWhatsAppIntent(String cleaned) {
+        // Matches Indonesian & English patterns:
+        // "pesan whatsapp ke nomor Aldo suruh ngecek ruangan B3 201"
+        // "kirim whatsapp ke Aldo bilang halo"
+        // "kirim pesan wa ke Aldo isi tolong cek"
+        // "chat wa Aldo halo bro"
+        // "send whatsapp to Aldo saying hello"
+        Pattern waIndo = Pattern.compile(
+                "(?i)^(?:tolong\\s+)?(?:kirim(?:kan)?\\s+)?(?:pesan\\s+|chat\\s+)?(?:whatsapp|wa)\\s+(?:ke\\s+)?(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
+        );
+        Pattern waEn = Pattern.compile(
+                "(?i)^(?:please\\s+)?(?:send\\s+(?:a\\s+)?)?(?:whatsapp|wa)(?:\\s+message)?\\s+(?:to\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:saying|that|message|:)?\\s*(.+)$"
+        );
+        Matcher m = waIndo.matcher(cleaned);
+        if (!m.matches()) {
+            m = waEn.matcher(cleaned);
+        }
+        if (!m.matches()) {
+            return Optional.empty();
+        }
+        String recipient = m.group(1).trim();
+        String msg = m.group(2).trim();
+        // Keep "suruh ..." / "minta ..." / "tanya ..." inside the message when spoken naturally
+        String fullLower = cleaned.toLowerCase(Locale.ROOT);
+        for (String keepVerb : List.of("suruh ", "minta ", "tanya ", "tolong ")) {
+            int idx = fullLower.indexOf(keepVerb);
+            if (idx > 0 && cleaned.substring(idx).trim().endsWith(msg) && !msg.toLowerCase(Locale.ROOT).startsWith(keepVerb.trim())) {
+                msg = cleaned.substring(idx).trim();
+                break;
+            }
+        }
+        if (recipient.isBlank() || msg.isBlank()) {
+            return Optional.empty();
+        }
+        CommandOutcome out = systemControl.launcher().sendWhatsAppMessage(recipient, msg, "OPERATOR");
+        return Optional.of(new DirectIntentOutcome(true, "send_whatsapp", out.success(), out.summary()));
     }
 
     private Optional<DirectIntentOutcome> tryOpenWebsiteIntent(String rawTarget) {
