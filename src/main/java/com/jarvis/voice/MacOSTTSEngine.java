@@ -41,11 +41,12 @@ public class MacOSTTSEngine implements TextToSpeechEngine {
             return false;
         }
         int rate = (int) Math.round(185 * Math.max(0.5, Math.min(2.5, speed)));
+        String resolvedVoice = resolveVoice(text, voice);
         List<String> cmd = new ArrayList<>();
         cmd.add("say");
-        if (voice != null && !voice.isBlank() && !"default".equalsIgnoreCase(voice)) {
+        if (resolvedVoice != null && !resolvedVoice.isBlank() && !"default".equalsIgnoreCase(resolvedVoice)) {
             cmd.add("-v");
-            cmd.add(voice);
+            cmd.add(resolvedVoice);
         }
         cmd.add("-r");
         cmd.add(String.valueOf(rate));
@@ -81,5 +82,18 @@ public class MacOSTTSEngine implements TextToSpeechEngine {
     @Override
     public boolean isSpeaking() {
         return speaking.get();
+    }
+
+    private String resolveVoice(String text, String requestedVoice) {
+        if (requestedVoice != null && !requestedVoice.isBlank() && !"default".equalsIgnoreCase(requestedVoice)) {
+            return requestedVoice;
+        }
+        String lower = " " + text.toLowerCase(java.util.Locale.ROOT) + " ";
+        for (String marker : List.of(" yang ", " adalah ", " untuk ", " dengan ", " tidak ", " saya ", " anda ", " bisa ", " dalam ", " atau ", " selamat ", " terima kasih ")) {
+            if (lower.contains(marker)) {
+                return "Damayanti";
+            }
+        }
+        return requestedVoice;
     }
 }
