@@ -203,9 +203,10 @@ public class ApplicationLauncher {
                         keystroke "a" using command down
                         keystroke "v" using command down
                         delay 1.3
-                        key code 125
-                        delay 0.35
-                        key code 36
+                        set winPos to position of window 1
+                        set rx to (item 1 of winPos) + 175
+                        set ry to (item 2 of winPos) + 148
+                        click at {rx, ry}
                         delay 0.7
                     end tell
                 end tell
