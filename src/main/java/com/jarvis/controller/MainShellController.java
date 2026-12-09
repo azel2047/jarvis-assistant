@@ -52,6 +52,9 @@ public class MainShellController {
     @FXML private Label micPrivacyBadge;
     @FXML private Label dbBadge;
     @FXML private Label privacyFooterLabel;
+    @FXML private Label voicePipelineStripLabel;
+    @FXML private Label vaultBackendStripLabel;
+    @FXML private Label platformStripLabel;
 
     @FXML private Button btnGlobalMute;
     @FXML private Button btnQuickCommand;
@@ -110,9 +113,52 @@ public class MainShellController {
 
         core.addStateListener(st -> JarvisAsync.ui(this::refreshHeaderTelemetry));
         core.voice().addStateListener(vs -> JarvisAsync.ui(this::refreshHeaderTelemetry));
+        core.voice().addDeviceRecoveryListener(msg -> JarvisAsync.ui(() -> {
+            notifications.add(0, "[" + LocalTime.now().format(TIME_FMT) + "] AUDIO — " + msg);
+            btnNotifications.setText("Alerts (" + notifications.size() + ")");
+        }));
 
+        if (platformStripLabel != null) {
+            platformStripLabel.setText("PLATFORM: " + com.jarvis.util.OSDetector.platformProfile());
+        }
+        if (vaultBackendStripLabel != null) {
+            vaultBackendStripLabel.setText("CREDENTIALS: " + core.secretManager().activeStorageBackendDescription());
+        }
+
+        installNavigationShortcuts();
         refreshHeaderTelemetry();
         showMainCore();
+    }
+
+    private void installNavigationShortcuts() {
+        if (rootShell == null) {
+            return;
+        }
+        rootShell.sceneProperty().addListener((obs, oldScene, scene) -> {
+            if (scene == null) {
+                return;
+            }
+            Runnable[] actions = new Runnable[]{
+                    this::showMainCore, this::showConversations, this::showMemory,
+                    this::showSystemControl, this::showAutomation, this::showVision,
+                    this::showIntelligence, this::showAiConfig, this::showVoiceLab,
+                    this::showSecurity
+            };
+            javafx.scene.input.KeyCode[] keys = new javafx.scene.input.KeyCode[]{
+                    javafx.scene.input.KeyCode.DIGIT1, javafx.scene.input.KeyCode.DIGIT2,
+                    javafx.scene.input.KeyCode.DIGIT3, javafx.scene.input.KeyCode.DIGIT4,
+                    javafx.scene.input.KeyCode.DIGIT5, javafx.scene.input.KeyCode.DIGIT6,
+                    javafx.scene.input.KeyCode.DIGIT7, javafx.scene.input.KeyCode.DIGIT8,
+                    javafx.scene.input.KeyCode.DIGIT9, javafx.scene.input.KeyCode.DIGIT0
+            };
+            for (int i = 0; i < keys.length; i++) {
+                final Runnable action = actions[i];
+                scene.getAccelerators().put(
+                        new javafx.scene.input.KeyCodeCombination(keys[i], javafx.scene.input.KeyCombination.ALT_DOWN),
+                        action
+                );
+            }
+        });
     }
 
     private CompletableFuture<Boolean> promptOperatorApproval(ActionApproval approval) {
@@ -140,18 +186,25 @@ public class MainShellController {
             return;
         }
         stateBadge.setText("STATE: " + core.assistantState().label().toUpperCase());
-        providerBadge.setText("AI: " + core.aiRegistry().currentMode().name() + " • " + core.ollamaProvider().currentModel());
+        providerBadge.setText("AI: " + core.aiRegistry().activeProviderSummary());
+        if (voicePipelineStripLabel != null) {
+            voicePipelineStripLabel.setText("VOICE PIPELINE: " + core.voice().currentState().name());
+        }
 
         boolean muted = core.voice().microphone().isMuted();
         boolean capturing = core.voice().microphone().isActivelyCapturing();
+        micPrivacyBadge.getStyleClass().removeAll("badge-online", "badge-danger", "badge-active");
         if (muted) {
             micPrivacyBadge.setText("MIC: MUTED");
+            micPrivacyBadge.getStyleClass().add("badge-danger");
             btnGlobalMute.setText("Unmute Mic");
         } else if (capturing) {
             micPrivacyBadge.setText("MIC: ACTIVE CAPTURE (LOCAL)");
+            micPrivacyBadge.getStyleClass().add("badge-active");
             btnGlobalMute.setText("Mute Mic");
         } else if (core.voice().isAlwaysListeningEnabled()) {
             micPrivacyBadge.setText("MIC: WAKE-WORD GUARD (LOCAL)");
+            micPrivacyBadge.getStyleClass().add("badge-online");
             btnGlobalMute.setText("Mute Mic");
         } else {
             micPrivacyBadge.setText("MIC: STANDBY");
@@ -160,7 +213,11 @@ public class MainShellController {
 
         JarvisAsync.run(
                 () -> core.dbHealth().checkHealth(),
-                rep -> dbBadge.setText(rep.healthy() ? "DB: POSTGRES ONLINE" : "DB: OFFLINE"),
+                rep -> {
+                    dbBadge.getStyleClass().removeAll("badge-online", "badge-danger");
+                    dbBadge.setText(rep.healthy() ? "DB: POSTGRES ONLINE" : "DB: OFFLINE");
+                    dbBadge.getStyleClass().add(rep.healthy() ? "badge-online" : "badge-danger");
+                },
                 null
         );
     }
@@ -224,6 +281,11 @@ public class MainShellController {
             activeNavButton.getStyleClass().add("nav-button-active");
         }
         contentHost.getChildren().setAll(view);
+        view.setOpacity(0.0);
+        javafx.animation.FadeTransition ft = new javafx.animation.FadeTransition(javafx.util.Duration.millis(140), view);
+        ft.setFromValue(0.0);
+        ft.setToValue(1.0);
+        ft.play();
         refreshHeaderTelemetry();
     }
 }

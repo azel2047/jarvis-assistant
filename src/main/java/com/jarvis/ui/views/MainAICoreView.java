@@ -214,7 +214,8 @@ public class MainAICoreView extends BorderPane {
                 () -> core.voice().captureAndTranscribeOnce(),
                 result -> {
                     if (!result.success() || result.text().isBlank()) {
-                        conversationStream.appendText("\n[VOICE] " + result.diagnosticMessage() + " (Manual text input ready)\n");
+                        conversationStream.appendText("\n[VOICE] " + result.diagnosticMessage()
+                                + " — Configure whisper.cpp in 09 Voice Lab, or type directly below.\n");
                     } else {
                         conversationStream.appendText("\n[VOICE TRANSCRIPT (" + result.language() + ")] " + result.text() + "\n");
                         rebuildStreamFromHistory(core.conversationService().getMessages(core.ensureActiveConversation().id()));
@@ -227,6 +228,7 @@ public class MainAICoreView extends BorderPane {
     public void refreshTelemetry() {
         modeSelector.setValue(core.aiRegistry().currentMode());
         activeModelLabel.setText("ACTIVE PROVIDER: " + core.aiRegistry().activeProviderSummary());
+        visualizer.setSubtitleTelemetry(core.aiRegistry().currentMode().name());
     }
 
     private void rebuildStreamFromHistory(List<Message> messages) {

@@ -78,6 +78,10 @@ public class VoiceEngineService implements AutoCloseable {
         });
     }
 
+    public VoicePipelineState currentState() {
+        return pipelineState;
+    }
+
     public void addDeviceRecoveryListener(Consumer<String> listener) {
         deviceRecoveryListeners.add(listener);
     }
