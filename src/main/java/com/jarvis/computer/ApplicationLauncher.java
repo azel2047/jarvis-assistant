@@ -187,15 +187,17 @@ public class ApplicationLauncher {
                 tell application "WhatsApp" to activate
                 delay 0.7
                 tell application "System Events"
-                    keystroke "f" using command down
-                    delay 0.4
-                    keystroke "a" using command down
-                    keystroke "v" using command down
-                    delay 1.3
-                    key code 125
-                    delay 0.3
-                    key code 36
-                    delay 0.6
+                    tell process "WhatsApp"
+                        keystroke "n" using command down
+                        delay 0.5
+                        keystroke "a" using command down
+                        keystroke "v" using command down
+                        delay 1.3
+                        key code 125
+                        delay 0.35
+                        key code 36
+                        delay 0.8
+                    end tell
                 end tell
                 """;
         CommandOutcome step1 = ProcessRunner.run(List.of("osascript", "-e", searchAndOpenChat), 15);
@@ -208,11 +210,13 @@ public class ApplicationLauncher {
         }
         String pasteAndSend = """
                 tell application "WhatsApp" to activate
-                delay 0.3
+                delay 0.35
                 tell application "System Events"
-                    keystroke "v" using command down
-                    delay 0.35
-                    key code 36
+                    tell process "WhatsApp"
+                        keystroke "v" using command down
+                        delay 0.45
+                        key code 36
+                    end tell
                 end tell
                 """;
         CommandOutcome step2 = ProcessRunner.run(List.of("osascript", "-e", pasteAndSend), 12);
