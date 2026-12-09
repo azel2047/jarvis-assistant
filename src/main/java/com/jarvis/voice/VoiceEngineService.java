@@ -47,7 +47,13 @@ public class VoiceEngineService implements AutoCloseable {
     private final List<Consumer<VoicePipelineState>> stateListeners = new CopyOnWriteArrayList<>();
     private final List<DoubleConsumer> audioLevelListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<String>> deviceRecoveryListeners = new CopyOnWriteArrayList<>();
+    private final List<Runnable> turnCompletedListeners = new CopyOnWriteArrayList<>();
     private volatile Consumer<String> recognizedUtteranceHandler;
+    private volatile Thread handsFreeThread;
+
+    private static final java.util.regex.Pattern WAKE_PHRASE_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)\\b(?:(?:hey|hi|hello|halo|hai|ok|okay)\\s+)?jarvis\\b"
+    );
 
     public VoiceEngineService(MicrophoneService microphoneService,
                               WakeWordDetector wakeWordDetector,
@@ -69,11 +75,7 @@ public class VoiceEngineService implements AutoCloseable {
             }
             // Automatically re-arm wake-word listener after microphone reconnection
             if (alwaysListeningEnabled && statusMsg.startsWith("Recovered")) {
-                wakeWordDetector.startListening(
-                        microphoneService.selectedDeviceName(),
-                        wakeWordDetector.status().sensitivity(),
-                        score -> interruptAndListenAsync()
-                );
+                setAlwaysListening(true, wakeWordDetector.status().sensitivity());
             }
         });
     }
@@ -84,6 +86,10 @@ public class VoiceEngineService implements AutoCloseable {
 
     public void addDeviceRecoveryListener(Consumer<String> listener) {
         deviceRecoveryListeners.add(listener);
+    }
+
+    public void addTurnCompletedListener(Runnable listener) {
+        turnCompletedListeners.add(listener);
     }
 
     public void addStateListener(Consumer<VoicePipelineState> listener) {
@@ -109,22 +115,140 @@ public class VoiceEngineService implements AutoCloseable {
     }
 
     /**
-     * Enables or disables local wake-word monitoring ("Hey JARVIS").
-     * Never records continuously to cloud services.
+     * Enables or disables hands-free wake-word monitoring ("Hello JARVIS" / "Hey JARVIS").
+     * Uses openWakeWord sidecar when installed, otherwise falls back to local energy-gated VAD + STT wake detection.
+     * Never streams continuous audio to cloud services while silent.
      */
-    public boolean setAlwaysListening(boolean enabled, double sensitivity) {
+    public synchronized boolean setAlwaysListening(boolean enabled, double sensitivity) {
         this.alwaysListeningEnabled = enabled;
         if (!enabled) {
             wakeWordDetector.stopListening();
-            if (pipelineState == VoicePipelineState.LISTENING) {
-                microphoneService.stopCurrentCapture();
+            microphoneService.stopCurrentCapture();
+            Thread t = this.handsFreeThread;
+            if (t != null) {
+                t.interrupt();
+                this.handsFreeThread = null;
             }
+            transitionState(VoicePipelineState.IDLE);
             return true;
         }
-        return wakeWordDetector.startListening(microphoneService.selectedDeviceName(), sensitivity, score -> {
-            log.info("Local wake word detected (score={})", score);
+        boolean sidecarStarted = wakeWordDetector.startListening(microphoneService.selectedDeviceName(), sensitivity, score -> {
+            log.info("Local openWakeWord detected (score={})", score);
             interruptAndListenAsync();
         });
+        if (sidecarStarted) {
+            transitionState(VoicePipelineState.IDLE);
+            return true;
+        }
+        if (!microphoneService.isHardwareMicrophoneAvailable()) {
+            this.alwaysListeningEnabled = false;
+            return false;
+        }
+        startBuiltInWakeWordLoop(sensitivity);
+        transitionState(VoicePipelineState.IDLE);
+        return true;
+    }
+
+    private void startBuiltInWakeWordLoop(double sensitivity) {
+        Thread existing = this.handsFreeThread;
+        if (existing != null && existing.isAlive()) {
+            return;
+        }
+        // Higher sensitivity (0.1..0.95) -> lower RMS speech threshold (0.045 down to 0.015)
+        double clampedSens = Math.max(0.1, Math.min(0.95, sensitivity));
+        double rmsThreshold = 0.048 - (clampedSens * 0.032);
+
+        Thread loop = new Thread(() -> {
+            log.info("Built-in Hands-Free Wake-Word Guard started (threshold={})", String.format("%.3f", rmsThreshold));
+            while (alwaysListeningEnabled && !Thread.currentThread().isInterrupted()) {
+                try {
+                    if (microphoneService.isMuted() || microphoneService.isPaused()
+                            || ttsRegistry.isSpeaking()
+                            || pipelineState == VoicePipelineState.TEXT_TO_SPEECH
+                            || pipelineState == VoicePipelineState.AI_REASONING) {
+                        Thread.sleep(250);
+                        continue;
+                    }
+
+                    CaptureSessionResult cap = microphoneService.waitForSpeechAndCaptureToTempWav(
+                            7, rmsThreshold, () -> alwaysListeningEnabled, this::broadcastAudioLevel
+                    );
+                    if (!alwaysListeningEnabled) {
+                        break;
+                    }
+                    if (!cap.success() || cap.wavPath() == null) {
+                        Thread.sleep(150);
+                        continue;
+                    }
+
+                    TranscriptionResult tr;
+                    try {
+                        transitionState(VoicePipelineState.SPEECH_RECOGNITION);
+                        tr = sttEngine.transcribe(cap.wavPath(), recognitionLanguage);
+                    } finally {
+                        microphoneService.cleanupEphemeralAudio(cap.wavPath(), retainAudio);
+                    }
+
+                    if (!tr.success() || tr.text() == null || tr.text().isBlank()) {
+                        transitionState(VoicePipelineState.IDLE);
+                        continue;
+                    }
+
+                    String heard = tr.text().trim();
+                    var matcher = WAKE_PHRASE_PATTERN.matcher(heard);
+                    if (!matcher.find()) {
+                        log.debug("Hands-free ignored non-wake speech: {}", heard);
+                        transitionState(VoicePipelineState.IDLE);
+                        continue;
+                    }
+
+                    log.info("Hands-free wake phrase detected in: '{}'", heard);
+                    transitionState(VoicePipelineState.WAKE_WORD_DETECTED);
+
+                    String afterWake = heard.substring(matcher.end()).replaceFirst("^[,:;.!?\\s]+", "").trim();
+                    if (!afterWake.isBlank()) {
+                        // Single-shot: user spoke wake word + command together ("Hello Jarvis open YouTube")
+                        dispatchRecognizedUtterance(heard);
+                    } else {
+                        // Two-step: user only said "Hello Jarvis" -> acknowledge and immediately listen for command
+                        transitionState(VoicePipelineState.TEXT_TO_SPEECH);
+                        ttsRegistry.speakStreamingSentences("Yes?", () -> broadcastAudioLevel(0.35));
+                        broadcastAudioLevel(0.0);
+                        captureAndTranscribeOnce();
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (Exception e) {
+                    log.warn("Hands-free wake loop recovered from error: {}", e.getMessage());
+                    transitionState(VoicePipelineState.IDLE);
+                    try {
+                        Thread.sleep(500);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            log.info("Built-in Hands-Free Wake-Word Guard stopped.");
+        }, "jarvis-handsfree-wake");
+        loop.setDaemon(true);
+        this.handsFreeThread = loop;
+        loop.start();
+    }
+
+    private void dispatchRecognizedUtterance(String utterance) {
+        transitionState(VoicePipelineState.INTENT_PROCESSING);
+        Consumer<String> handler = this.recognizedUtteranceHandler;
+        if (handler != null) {
+            handler.accept(utterance);
+        }
+        for (Runnable r : turnCompletedListeners) {
+            try {
+                r.run();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     /**
@@ -156,11 +280,7 @@ public class VoiceEngineService implements AutoCloseable {
             transitionState(VoicePipelineState.SPEECH_RECOGNITION);
             TranscriptionResult result = sttEngine.transcribe(capture.wavPath(), recognitionLanguage);
             if (result.success() && !result.text().isBlank()) {
-                transitionState(VoicePipelineState.INTENT_PROCESSING);
-                Consumer<String> handler = this.recognizedUtteranceHandler;
-                if (handler != null) {
-                    handler.accept(result.text());
-                }
+                dispatchRecognizedUtterance(result.text());
             } else {
                 transitionState(VoicePipelineState.IDLE);
             }

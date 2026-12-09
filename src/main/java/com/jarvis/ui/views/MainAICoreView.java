@@ -74,6 +74,11 @@ public class MainAICoreView extends BorderPane {
         btnMicSpeak.getStyleClass().add("primary-button");
         btnMicSpeak.setOnAction(e -> triggerVoiceCapture());
 
+        javafx.scene.control.ToggleButton btnHandsFree = new javafx.scene.control.ToggleButton("Hands-Free: OFF");
+        btnHandsFree.setId("btnHandsFreeWake");
+        btnHandsFree.setSelected(core.voice().isAlwaysListeningEnabled());
+        btnHandsFree.setOnAction(e -> onToggleHandsFree(btnHandsFree));
+
         Button btnInterrupt = new Button("Interrupt");
         btnInterrupt.setId("btnInterrupt");
         btnInterrupt.getStyleClass().add("danger-button");
@@ -82,7 +87,7 @@ public class MainAICoreView extends BorderPane {
             core.setAssistantState(AssistantState.IDLE);
         });
 
-        HBox voiceControls = new HBox(10, btnMicSpeak, btnInterrupt, modeSelector);
+        HBox voiceControls = new HBox(8, btnHandsFree, btnMicSpeak, btnInterrupt, modeSelector);
         voiceControls.setAlignment(Pos.CENTER);
 
         // Quick Actions Bar
@@ -115,7 +120,7 @@ public class MainAICoreView extends BorderPane {
         );
         coreOrbPanel.setAlignment(Pos.TOP_CENTER);
         coreOrbPanel.getStyleClass().add("surface-panel");
-        coreOrbPanel.setPrefWidth(420);
+        coreOrbPanel.setPrefWidth(440);
 
         // Right Conversation Stream Panel
         Label chatHeader = new Label("OPERATIONAL CONVERSATION LINK");
@@ -168,6 +173,9 @@ public class MainAICoreView extends BorderPane {
 
         core.voice().addAudioLevelListener(rms -> JarvisAsync.ui(() -> visualizer.setAudioAmplitude(rms)));
 
+        core.voice().addTurnCompletedListener(() -> JarvisAsync.ui(() ->
+                rebuildStreamFromHistory(core.conversationService().getMessages(core.ensureActiveConversation().id()))));
+
         loadInitialGreetingAndHistory();
     }
 
@@ -205,6 +213,35 @@ public class MainAICoreView extends BorderPane {
                     refreshTelemetry();
                 },
                 err -> conversationStream.appendText("\n[ERROR] " + err.getMessage() + "\n")
+        );
+    }
+
+    private void onToggleHandsFree(javafx.scene.control.ToggleButton btnHandsFree) {
+        boolean enable = btnHandsFree.isSelected();
+        btnHandsFree.setDisable(true);
+        JarvisAsync.run(
+                () -> core.voice().setAlwaysListening(enable, 0.55),
+                ok -> {
+                    btnHandsFree.setDisable(false);
+                    boolean active = enable && ok;
+                    btnHandsFree.setSelected(active);
+                    btnHandsFree.setText(active ? "Hands-Free: ON" : "Hands-Free: OFF");
+                    btnHandsFree.getStyleClass().removeAll("badge-online");
+                    if (active) {
+                        btnHandsFree.getStyleClass().add("badge-online");
+                        conversationStream.appendText("\n[VOICE] Hands-Free Wake-Word Guard ACTIVE — say \"Hello JARVIS\" or \"Hey JARVIS\" anytime.\n");
+                    } else if (enable) {
+                        conversationStream.appendText("\n[VOICE] Hands-Free could not start: no hardware microphone available.\n");
+                    } else {
+                        conversationStream.appendText("\n[VOICE] Hands-Free Wake-Word Guard paused.\n");
+                    }
+                },
+                err -> {
+                    btnHandsFree.setDisable(false);
+                    btnHandsFree.setSelected(false);
+                    btnHandsFree.setText("Hands-Free: OFF");
+                    conversationStream.appendText("\n[VOICE ERROR] " + err.getMessage() + "\n");
+                }
         );
     }
 

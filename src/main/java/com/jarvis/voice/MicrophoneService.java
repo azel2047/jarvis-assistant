@@ -235,6 +235,124 @@ public class MicrophoneService implements AutoCloseable {
     }
 
     /**
+     * Local energy-gated capture for hands-free wake-word detection.
+     * Stays strictly in RAM with a 400ms pre-roll while silent; only writes a short temp WAV once speech exceeds
+     * speechRmsThreshold and finishes after ~1.1s of trailing silence (or maxUtteranceSeconds).
+     */
+    public CaptureSessionResult waitForSpeechAndCaptureToTempWav(int maxUtteranceSeconds,
+                                                                 double speechRmsThreshold,
+                                                                 java.util.function.BooleanSupplier keepRunning,
+                                                                 DoubleConsumer liveRmsListener) {
+        if (muted.get() || paused.get() || !keepRunning.getAsBoolean()) {
+            return new CaptureSessionResult(false, null, 0.0, "Microphone muted or hands-free stopped.");
+        }
+        stopCaptureSignal.set(false);
+        TargetDataLine line = null;
+        try {
+            line = openTargetLine();
+            line.open(PCM_16KHZ_MONO);
+            line.start();
+            disconnectedState.set(false);
+            deviceStatusMessage = "Wake-Word Guard (" + selectedDeviceName + ")";
+
+            java.util.ArrayDeque<byte[]> preRoll = new java.util.ArrayDeque<>(4);
+            ByteArrayOutputStream pcmOut = new ByteArrayOutputStream();
+            byte[] buffer = new byte[3200]; // 100ms chunks at 16kHz 16-bit mono
+            double threshold = Math.max(0.012, speechRmsThreshold);
+            double peakRms = 0.0;
+            boolean speechDetected = false;
+            long speechDeadline = Long.MAX_VALUE;
+            int trailingSilentChunks = 0;
+
+            while (keepRunning.getAsBoolean() && !stopCaptureSignal.get() && !muted.get() && !paused.get()) {
+                int read = line.read(buffer, 0, buffer.length);
+                if (read <= 0) {
+                    continue;
+                }
+                double rms = computePcm16Rms(buffer, read);
+                currentRmsLevel.set(rms);
+
+                if (!speechDetected) {
+                    byte[] copy = new byte[read];
+                    System.arraycopy(buffer, 0, copy, 0, read);
+                    if (preRoll.size() >= 4) {
+                        preRoll.removeFirst();
+                    }
+                    preRoll.addLast(copy);
+
+                    if (rms >= threshold) {
+                        speechDetected = true;
+                        activelyCapturing.set(true);
+                        speechDeadline = System.currentTimeMillis() + (Math.max(3, maxUtteranceSeconds) * 1000L);
+                        for (byte[] chunk : preRoll) {
+                            pcmOut.write(chunk, 0, chunk.length);
+                        }
+                        preRoll.clear();
+                        peakRms = rms;
+                        if (liveRmsListener != null) {
+                            liveRmsListener.accept(rms);
+                        }
+                    }
+                } else {
+                    pcmOut.write(buffer, 0, read);
+                    peakRms = Math.max(peakRms, rms);
+                    if (liveRmsListener != null) {
+                        liveRmsListener.accept(rms);
+                    }
+                    if (rms >= threshold * 0.75) {
+                        trailingSilentChunks = 0;
+                    } else {
+                        trailingSilentChunks++;
+                        if (trailingSilentChunks >= 11) {
+                            break;
+                        }
+                    }
+                    if (System.currentTimeMillis() >= speechDeadline) {
+                        break;
+                    }
+                }
+            }
+
+            if (!speechDetected || pcmOut.size() < 6400) {
+                return new CaptureSessionResult(false, null, peakRms, "No speech detected.");
+            }
+
+            byte[] pcmBytes = pcmOut.toByteArray();
+            Path tempWav = Files.createTempFile("jarvis_wake_", ".wav");
+            tempWav.toFile().deleteOnExit();
+            try (AudioInputStream ais = new AudioInputStream(
+                    new ByteArrayInputStream(pcmBytes),
+                    PCM_16KHZ_MONO,
+                    pcmBytes.length / PCM_16KHZ_MONO.getFrameSize())) {
+                AudioSystem.write(ais, AudioFileFormat.Type.WAVE, tempWav.toFile());
+            }
+            return new CaptureSessionResult(true, tempWav, peakRms,
+                    String.format("Captured %.1fs wake utterance", pcmBytes.length / 32000.0));
+        } catch (SecurityException se) {
+            deviceStatusMessage = "Microphone permission denied: " + remediationForCurrentOS();
+            return new CaptureSessionResult(false, null, 0.0, deviceStatusMessage);
+        } catch (LineUnavailableException | IllegalArgumentException e) {
+            disconnectedState.set(true);
+            return new CaptureSessionResult(false, null, 0.0, "Microphone unavailable: " + e.getMessage());
+        } catch (IOException e) {
+            return new CaptureSessionResult(false, null, 0.0, "Audio capture I/O failure: " + e.getMessage());
+        } finally {
+            activelyCapturing.set(false);
+            currentRmsLevel.set(0.0);
+            if (liveRmsListener != null) {
+                liveRmsListener.accept(0.0);
+            }
+            if (line != null) {
+                try {
+                    line.stop();
+                    line.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /**
      * Monitors microphone energy briefly while TTS is speaking so user speech triggers immediate barge-in interruption.
      */
     public boolean pollBargeInSpeechDetected(double rmsThreshold) {
