@@ -148,21 +148,25 @@ public class NaturalIntentRouter {
             return new DirectIntentOutcome(true, "system_info", true, telemetry.formattedSummary());
         }
 
-        // 6. Screen capture & Visual analysis ("Take a screenshot", "Analyze my screen", "kenapa error ini?")
-        if (lower.contains("take a screenshot") || lower.contains("ambil tangkapan layar")) {
-            var cap = screenCapture.captureFullScreen(true, "OPERATOR");
-            String msg = cap.success()
-                    ? "Screenshot captured and saved to " + cap.imagePath() + " (" + cap.width() + "x" + cap.height() + ")."
-                    : "Screenshot failed: " + cap.message();
-            return new DirectIntentOutcome(true, "capture_screen", cap.success(), msg);
-        }
+        // 6. Screen capture & Visual analysis ("Take a screenshot", "screenshot layar", "Analyze my screen", "kenapa error ini?")
         if (lower.contains("analyze my screen") || lower.contains("kenapa error ini") || lower.contains("analisis layar")) {
             String analysis = visualAnalysis.analyzeLiveScreen(cleaned, false, "OPERATOR");
             return new DirectIntentOutcome(true, "capture_screen", !analysis.startsWith("Unable to analyze"), analysis);
         }
+        if (lower.contains("screenshot") || lower.contains("tangkapan layar") || lower.contains("tangkap layar")
+                || lower.contains("ss layar")) {
+            var cap = screenCapture.captureFullScreen(true, "OPERATOR");
+            String msg = cap.success()
+                    ? "Screenshot berhasil diambil dan disimpan di " + cap.imagePath() + " (" + cap.width() + "x" + cap.height() + ")."
+                    : "Screenshot gagal: " + cap.message();
+            return new DirectIntentOutcome(true, "capture_screen", cap.success(), msg);
+        }
 
-        // 7. Lock workstation & Close active application
-        if (lower.equals("lock my computer") || lower.equals("lock workstation") || lower.equals("kunci komputer saya")) {
+        // 7. Sleep / Lock workstation & Close active application
+        if (lower.equals("sleep") || lower.contains("sleep laptop") || lower.contains("sleep mac")
+                || lower.contains("sleep komputer") || lower.contains("tidurkan") || lower.contains("mode tidur")
+                || lower.contains("lock my computer") || lower.contains("lock workstation")
+                || lower.contains("lock screen") || lower.contains("kunci komputer") || lower.contains("kunci layar")) {
             CommandOutcome out = systemControl.windows().lockWorkstation("OPERATOR");
             return new DirectIntentOutcome(true, "lock_workstation", out.success(), out.summary());
         }
@@ -284,12 +288,18 @@ public class NaturalIntentRouter {
         // "chat wa Aldo halo bro"
         // "send whatsapp to Aldo saying hello"
         Pattern waIndo = Pattern.compile(
-                "(?i)^(?:tolong\\s+)?(?:kirim(?:kan)?\\s+)?(?:pesan\\s+|chat\\s+)?(?:whatsapp|wa)\\s+(?:ke\\s+)?(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
+                "(?i)^(?:tolong\\s+)?(?:kirim(?:kan)?\\s+)?(?:pesan\\s+|chat\\s+)?(?:(?:whatsapp|wa)\\s+)?(?:ke\\s+)(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
+        );
+        Pattern waIndoShort = Pattern.compile(
+                "(?i)^(?:tolong\\s+)?(?:kirim(?:kan)?\\s+)?(?:pesan\\s+|chat\\s+)?(?:whatsapp|wa)\\s+(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
         );
         Pattern waEn = Pattern.compile(
-                "(?i)^(?:please\\s+)?(?:send\\s+(?:a\\s+)?)?(?:whatsapp|wa)(?:\\s+message)?\\s+(?:to\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:saying|that|message|:)?\\s*(.+)$"
+                "(?i)^(?:please\\s+)?(?:send\\s+(?:a\\s+)?)?(?:whatsapp|wa|message)(?:\\s+message)?\\s+(?:to\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:saying|that|message|:)?\\s*(.+)$"
         );
         Matcher m = waIndo.matcher(cleaned);
+        if (!m.matches()) {
+            m = waIndoShort.matcher(cleaned);
+        }
         if (!m.matches()) {
             m = waEn.matcher(cleaned);
         }
