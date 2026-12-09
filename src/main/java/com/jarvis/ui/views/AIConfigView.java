@@ -262,6 +262,13 @@ public class AIConfigView extends BorderPane {
             core.config().setProperty("jarvis.ai.ollamacloud.baseUrl", url.getText().trim());
             core.config().setProperty("jarvis.ai.ollamacloud.model", m);
             core.config().setProperty("jarvis.ai.ollamacloud.timeoutSeconds", String.valueOf(timeout.getValue()));
+            if (oc.isApiKeyConfigured()) {
+                core.aiRegistry().setActiveCloudProviderId("ollama-cloud");
+                core.aiRegistry().setAllowCloudInHybrid(true);
+                allowCloudInHybridCheck.setSelected(true);
+                core.config().setProperty("jarvis.ai.cloud.activeProvider", "ollama-cloud");
+                core.config().setProperty("jarvis.ai.hybrid.allowCloud", "true");
+            }
             core.config().saveUserConfig();
             try {
                 core.settingsDao().upsertProviderConfig("ollama-cloud", "Ollama Cloud", "OLLAMA_CLOUD",
@@ -276,8 +283,12 @@ public class AIConfigView extends BorderPane {
         btnSave.getStyleClass().add("primary-button");
         btnSave.setOnAction(e -> {
             save.run();
-            status.setText(oc.isApiKeyConfigured() ? "Key configured" : "No key configured");
-            diagnosticOutput.setText("Saved Ollama Cloud configuration. Key is never displayed or logged.");
+            boolean hasKey = oc.isApiKeyConfigured();
+            status.getStyleClass().removeAll("badge-online", "badge-danger");
+            status.getStyleClass().add(hasKey ? "badge-online" : "badge-danger");
+            status.setText(hasKey ? "Key configured" : "No key configured");
+            diagnosticOutput.setText("Saved Ollama Cloud configuration. Cloud routing enabled ("
+                    + core.aiRegistry().activeProviderSummary() + "). Key is never displayed or logged.");
         });
 
         Button btnTest = new Button("Test Connection & Discover Models");
