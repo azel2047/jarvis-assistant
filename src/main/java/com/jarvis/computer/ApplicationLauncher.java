@@ -152,6 +152,14 @@ public class ApplicationLauncher {
         // Check if recipient is a phone number (e.g. 0812..., +62812..., 62812...)
         String digitsOnly = cleanRecipient.replaceAll("[\\s\\-()+]", "");
         boolean isPhone = digitsOnly.matches("\\d{8,15}");
+        if (!isPhone) {
+            // Try resolving contact name -> phone number from macOS Contacts.app first (exact & reliable)
+            String lookedUpPhone = lookupMacContactPhone(cleanRecipient);
+            if (lookedUpPhone != null) {
+                digitsOnly = lookedUpPhone;
+                isPhone = true;
+            }
+        }
         if (isPhone) {
             if (digitsOnly.startsWith("0")) {
                 digitsOnly = "62" + digitsOnly.substring(1);
@@ -164,11 +172,13 @@ public class ApplicationLauncher {
                 return new CommandOutcome(false, openRes.exitCode(), "", "Failed to open WhatsApp URI: " + openRes.stderr());
             }
             String sendScript = """
-                    delay 1.8
+                    delay 2.0
                     tell application "WhatsApp" to activate
-                    delay 0.4
+                    delay 0.5
                     tell application "System Events"
-                        key code 36
+                        tell process "WhatsApp"
+                            key code 36
+                        end tell
                     end tell
                     """;
             CommandOutcome sendRes = ProcessRunner.run(List.of("osascript", "-e", sendScript), 12);
@@ -176,10 +186,10 @@ public class ApplicationLauncher {
                 return new CommandOutcome(false, sendRes.exitCode(), "", formatMacAccessibilityError(sendRes.stderr()));
             }
             return new CommandOutcome(true, 0,
-                    "Pesan WhatsApp berhasil dikirim ke " + cleanRecipient + ": \"" + cleanMessage + "\"", "");
+                    "Pesan WhatsApp dikirim ke " + cleanRecipient + " (" + digitsOnly + "): \"" + cleanMessage + "\"", "");
         }
 
-        // Contact-name flow on macOS WhatsApp Desktop using pbcopy + AppleScript UI automation
+        // Fallback for WhatsApp-only contacts: Cmd+F search -> select chat -> click bottom message composer -> paste & Enter
         if (!copyToMacClipboard(cleanRecipient)) {
             return new CommandOutcome(false, 1, "", "Failed to copy contact name to macOS clipboard via pbcopy.");
         }
@@ -188,15 +198,15 @@ public class ApplicationLauncher {
                 delay 0.7
                 tell application "System Events"
                     tell process "WhatsApp"
-                        keystroke "n" using command down
-                        delay 0.5
+                        keystroke "f" using command down
+                        delay 0.45
                         keystroke "a" using command down
                         keystroke "v" using command down
                         delay 1.3
                         key code 125
                         delay 0.35
                         key code 36
-                        delay 0.8
+                        delay 0.7
                     end tell
                 end tell
                 """;
@@ -208,24 +218,51 @@ public class ApplicationLauncher {
         if (!copyToMacClipboard(cleanMessage)) {
             return new CommandOutcome(false, 1, "", "Opened chat for '" + cleanRecipient + "' but failed to copy message to clipboard.");
         }
-        String pasteAndSend = """
+        String focusComposerPasteAndSend = """
                 tell application "WhatsApp" to activate
                 delay 0.35
                 tell application "System Events"
                     tell process "WhatsApp"
+                        set winPos to position of window 1
+                        set winSize to size of window 1
+                        set cx to (item 1 of winPos) + ((item 1 of winSize) * 0.65)
+                        set cy to (item 2 of winPos) + (item 2 of winSize) - 32
+                        click at {cx, cy}
+                        delay 0.35
                         keystroke "v" using command down
                         delay 0.45
                         key code 36
                     end tell
                 end tell
                 """;
-        CommandOutcome step2 = ProcessRunner.run(List.of("osascript", "-e", pasteAndSend), 12);
+        CommandOutcome step2 = ProcessRunner.run(List.of("osascript", "-e", focusComposerPasteAndSend), 12);
         if (!step2.success()) {
             return new CommandOutcome(false, step2.exitCode(), "", formatMacAccessibilityError(step2.stderr()));
         }
 
         return new CommandOutcome(true, 0,
-                "Pesan WhatsApp terkirim ke kontak '" + cleanRecipient + "': \"" + cleanMessage + "\"", "");
+                "Pesan WhatsApp dikirim ke kontak '" + cleanRecipient + "': \"" + cleanMessage + "\"", "");
+    }
+
+    private String lookupMacContactPhone(String contactName) {
+        String safe = contactName.replace("\\", "").replace("\"", "");
+        String script = "tell application \"Contacts\"\n"
+                + "  set matches to every person whose name contains \"" + safe + "\"\n"
+                + "  if (count of matches) > 0 then\n"
+                + "    set p to item 1 of matches\n"
+                + "    if (count of phones of p) > 0 then\n"
+                + "      return value of phone 1 of p\n"
+                + "    end if\n"
+                + "  end if\n"
+                + "end tell";
+        CommandOutcome res = ProcessRunner.run(List.of("osascript", "-e", script), 5);
+        if (res.success() && res.stdout() != null) {
+            String digits = res.stdout().replaceAll("[^0-9]", "");
+            if (digits.length() >= 8 && digits.length() <= 15) {
+                return digits;
+            }
+        }
+        return null;
     }
 
     private boolean copyToMacClipboard(String text) {
