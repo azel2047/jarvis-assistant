@@ -189,11 +189,11 @@ public class ApplicationLauncher {
                     "Pesan WhatsApp dikirim ke " + cleanRecipient + " (" + digitsOnly + "): \"" + cleanMessage + "\"", "");
         }
 
-        // Fallback for WhatsApp-only contacts: Cmd+F search -> select chat -> click bottom message composer -> paste & Enter
+        // Fallback for WhatsApp-only contacts: Cmd+F search -> real CoreGraphics HID click on top result -> real click on composer -> paste & Enter
         if (!copyToMacClipboard(cleanRecipient)) {
             return new CommandOutcome(false, 1, "", "Failed to copy contact name to macOS clipboard via pbcopy.");
         }
-        String searchAndOpenChat = """
+        String searchScript = """
                 tell application "WhatsApp" to activate
                 delay 0.7
                 tell application "System Events"
@@ -204,45 +204,98 @@ public class ApplicationLauncher {
                         keystroke "v" using command down
                         delay 1.3
                         set winPos to position of window 1
-                        set rx to (item 1 of winPos) + 175
-                        set ry to (item 2 of winPos) + 148
-                        click at {rx, ry}
-                        delay 0.7
+                        set winSize to size of window 1
+                        return (item 1 of winPos as text) & "," & (item 2 of winPos as text) & "," & (item 1 of winSize as text) & "," & (item 2 of winSize as text)
                     end tell
                 end tell
                 """;
-        CommandOutcome step1 = ProcessRunner.run(List.of("osascript", "-e", searchAndOpenChat), 15);
+        CommandOutcome step1 = ProcessRunner.run(List.of("osascript", "-e", searchScript), 15);
         if (!step1.success()) {
             return new CommandOutcome(false, step1.exitCode(), "", formatMacAccessibilityError(step1.stderr()));
         }
 
+        int[] bounds = parseMacWindowBounds(step1.stdout());
+        if (bounds == null) {
+            return new CommandOutcome(false, 1, "", "Could not read WhatsApp window coordinates.");
+        }
+        int wx = bounds[0], wy = bounds[1], ww = bounds[2], wh = bounds[3];
+
+        // Real HID mouse click on the top search result row in the Chats sidebar
+        if (!realMacClick(wx + 175, wy + 150)) {
+            return new CommandOutcome(false, 1, "", formatMacAccessibilityError("CoreGraphics click failed"));
+        }
+        sleepQuiet(700);
+
         if (!copyToMacClipboard(cleanMessage)) {
             return new CommandOutcome(false, 1, "", "Opened chat for '" + cleanRecipient + "' but failed to copy message to clipboard.");
         }
-        String focusComposerPasteAndSend = """
+
+        // Real HID mouse click directly inside the bottom message input box
+        if (!realMacClick(wx + (int) (ww * 0.65), wy + wh - 32)) {
+            return new CommandOutcome(false, 1, "", formatMacAccessibilityError("CoreGraphics composer click failed"));
+        }
+        sleepQuiet(350);
+
+        String pasteAndSend = """
                 tell application "WhatsApp" to activate
-                delay 0.35
+                delay 0.2
                 tell application "System Events"
                     tell process "WhatsApp"
-                        set winPos to position of window 1
-                        set winSize to size of window 1
-                        set cx to (item 1 of winPos) + ((item 1 of winSize) * 0.65)
-                        set cy to (item 2 of winPos) + (item 2 of winSize) - 32
-                        click at {cx, cy}
-                        delay 0.35
                         keystroke "v" using command down
-                        delay 0.45
+                        delay 0.4
                         key code 36
                     end tell
                 end tell
                 """;
-        CommandOutcome step2 = ProcessRunner.run(List.of("osascript", "-e", focusComposerPasteAndSend), 12);
+        CommandOutcome step2 = ProcessRunner.run(List.of("osascript", "-e", pasteAndSend), 12);
         if (!step2.success()) {
             return new CommandOutcome(false, step2.exitCode(), "", formatMacAccessibilityError(step2.stderr()));
         }
 
         return new CommandOutcome(true, 0,
                 "Pesan WhatsApp dikirim ke kontak '" + cleanRecipient + "': \"" + cleanMessage + "\"", "");
+    }
+
+    private int[] parseMacWindowBounds(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String[] parts = raw.trim().split(",");
+        if (parts.length != 4) {
+            return null;
+        }
+        try {
+            return new int[]{
+                    (int) Double.parseDouble(parts[0].trim()),
+                    (int) Double.parseDouble(parts[1].trim()),
+                    (int) Double.parseDouble(parts[2].trim()),
+                    (int) Double.parseDouble(parts[3].trim())
+            };
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private boolean realMacClick(int x, int y) {
+        String jxa = "ObjC.import('CoreGraphics');"
+                + "var pt = $.CGPointMake(" + x + ", " + y + ");"
+                + "var mv = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft);"
+                + "$.CGEventPost($.kCGHIDEventTap, mv);"
+                + "delay(0.06);"
+                + "var dn = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);"
+                + "var up = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);"
+                + "$.CGEventPost($.kCGHIDEventTap, dn);"
+                + "delay(0.08);"
+                + "$.CGEventPost($.kCGHIDEventTap, up);";
+        return ProcessRunner.run(List.of("osascript", "-l", "JavaScript", "-e", jxa), 6).success();
+    }
+
+    private void sleepQuiet(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private String lookupMacContactPhone(String contactName) {
