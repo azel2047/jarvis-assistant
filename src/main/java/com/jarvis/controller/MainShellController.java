@@ -43,7 +43,9 @@ public class MainShellController {
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    @FXML private BorderPane rootShell;
+    @FXML private StackPane rootShell;
+    @FXML private javafx.scene.layout.AnchorPane drawerOverlay;
+    @FXML private javafx.scene.layout.Region drawerBackdrop;
     @FXML private VBox navRail;
     @FXML private StackPane contentHost;
 
@@ -56,6 +58,7 @@ public class MainShellController {
     @FXML private Label vaultBackendStripLabel;
     @FXML private Label platformStripLabel;
 
+    @FXML private Button btnMenuDrawer;
     @FXML private Button btnGlobalMute;
     @FXML private Button btnQuickCommand;
     @FXML private Button btnNotifications;
@@ -74,6 +77,7 @@ public class MainShellController {
 
     private JarvisCore core;
     private final List<String> notifications = new ArrayList<>();
+    private boolean drawerOpen = false;
 
     private MainAICoreView mainCoreView;
     private ConversationCenterView conversationView;
@@ -125,9 +129,61 @@ public class MainShellController {
             vaultBackendStripLabel.setText("CREDENTIALS: " + core.secretManager().activeStorageBackendDescription());
         }
 
+        // Auto-start Hands-Free ("Hello JARVIS") on launch whenever a hardware mic is available
+        JarvisAsync.run(
+                () -> core.voice().setAlwaysListening(true, 0.55),
+                ok -> refreshHeaderTelemetry(),
+                null
+        );
+
         installNavigationShortcuts();
         refreshHeaderTelemetry();
         showMainCore();
+    }
+
+    @FXML
+    public void onToggleDrawer() {
+        if (drawerOpen) {
+            onCloseDrawer();
+        } else {
+            openDrawer();
+        }
+    }
+
+    private void openDrawer() {
+        if (drawerOverlay == null || navRail == null || drawerOpen) {
+            return;
+        }
+        drawerOpen = true;
+        drawerOverlay.setVisible(true);
+        drawerOverlay.setManaged(true);
+        navRail.setTranslateX(-260);
+        javafx.animation.TranslateTransition slide = new javafx.animation.TranslateTransition(javafx.util.Duration.millis(180), navRail);
+        slide.setFromX(-260);
+        slide.setToX(0);
+        slide.play();
+        if (drawerBackdrop != null) {
+            drawerBackdrop.setOpacity(0.0);
+            javafx.animation.FadeTransition fade = new javafx.animation.FadeTransition(javafx.util.Duration.millis(180), drawerBackdrop);
+            fade.setFromValue(0.0);
+            fade.setToValue(1.0);
+            fade.play();
+        }
+    }
+
+    @FXML
+    public void onCloseDrawer() {
+        if (drawerOverlay == null || navRail == null || !drawerOpen) {
+            return;
+        }
+        drawerOpen = false;
+        javafx.animation.TranslateTransition slide = new javafx.animation.TranslateTransition(javafx.util.Duration.millis(150), navRail);
+        slide.setToX(-260);
+        slide.setOnFinished(e -> {
+            drawerOverlay.setVisible(false);
+            drawerOverlay.setManaged(false);
+        });
+        slide.play();
     }
 
     private void installNavigationShortcuts() {
@@ -281,6 +337,7 @@ public class MainShellController {
             activeNavButton.getStyleClass().add("nav-button-active");
         }
         contentHost.getChildren().setAll(view);
+        onCloseDrawer();
         view.setOpacity(0.0);
         javafx.animation.FadeTransition ft = new javafx.animation.FadeTransition(javafx.util.Duration.millis(140), view);
         ft.setFromValue(0.0);

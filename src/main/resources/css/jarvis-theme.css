@@ -294,3 +294,67 @@
     -fx-background-color: #070B12;
     -fx-border-color: transparent;
 }
+
+/* === Pure J.A.R.V.I.S Full-Screen HUD & Slide-Out Drawer === */
+.hud-top-bar {
+    -fx-background-color: rgba(7, 11, 18, 0.92);
+    -fx-border-color: transparent transparent rgba(32, 51, 71, 0.55) transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 8 16 8 16;
+}
+
+.hud-icon-button {
+    -fx-background-color: rgba(17, 28, 43, 0.65);
+    -fx-text-fill: #B8D4E8;
+    -fx-border-color: rgba(32, 51, 71, 0.8);
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-padding: 5 11 5 11;
+    -fx-font-size: 12px;
+    -fx-cursor: hand;
+}
+
+.hud-icon-button:hover {
+    -fx-background-color: #18273B;
+    -fx-border-color: #69D9FF;
+    -fx-text-fill: #EAF5FF;
+}
+
+.drawer-backdrop {
+    -fx-background-color: rgba(4, 7, 12, 0.62);
+}
+
+.drawer-panel {
+    -fx-background-color: #0B121E;
+    -fx-border-color: transparent #203347 transparent transparent;
+    -fx-border-width: 0 1 0 0;
+    -fx-padding: 16 12 16 12;
+}
+
+.hud-subtitle-user {
+    -fx-text-fill: #8FA8BA;
+    -fx-font-size: 13px;
+    -fx-font-style: italic;
+}
+
+.hud-subtitle-jarvis {
+    -fx-text-fill: #EAF5FF;
+    -fx-font-size: 14.5px;
+}
+
+.hud-command-pill {
+    -fx-background-color: rgba(13, 20, 32, 0.88);
+    -fx-background-radius: 24;
+    -fx-border-color: rgba(50, 143, 203, 0.45);
+    -fx-border-radius: 24;
+    -fx-border-width: 1;
+    -fx-padding: 6 10 6 16;
+}
+
+.hud-command-input {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #EAF5FF;
+    -fx-prompt-text-fill: #6D879B;
+    -fx-font-size: 13px;
+}
