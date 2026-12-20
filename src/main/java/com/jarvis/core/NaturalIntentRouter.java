@@ -264,17 +264,25 @@ public class NaturalIntentRouter {
         Matcher openAppMatcher = OPEN_APP_PATTERN.matcher(cleaned);
         if (openAppMatcher.matches()) {
             String target = openAppMatcher.group(1).replaceAll("[.!?]+$", "").trim();
-            if (target.toLowerCase(Locale.ROOT).endsWith(" folder")) {
-                String folderName = target.substring(0, target.length() - " folder".length()).replace("my ", "").trim();
-                CommandOutcome out = systemControl.launcher().openStandardFolder(folderName, "OPERATOR");
-                return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
+            String targetLower = target.toLowerCase(Locale.ROOT);
+            boolean isCompoundInstruction = targetLower.matches(
+                    ".*\\b(terus|trus|lalu|kemudian|habis itu|setelah itu|and then|then|dan cek|dan lihat|dan cari|dan buka|sama cek)\\b.*"
+            );
+            if (!isCompoundInstruction) {
+                if (targetLower.endsWith(" folder")) {
+                    String folderName = target.substring(0, target.length() - " folder".length()).replace("my ", "").trim();
+                    CommandOutcome out = systemControl.launcher().openStandardFolder(folderName, "OPERATOR");
+                    return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
+                }
+                Optional<DirectIntentOutcome> webOutcome = tryOpenWebsiteIntent(target);
+                if (webOutcome.isPresent()) {
+                    return webOutcome.get();
+                }
+                if (target.split("\\s+").length <= 4) {
+                    CommandOutcome out = systemControl.launcher().launchApplication(userId, target, "OPERATOR");
+                    return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
+                }
             }
-            Optional<DirectIntentOutcome> webOutcome = tryOpenWebsiteIntent(target);
-            if (webOutcome.isPresent()) {
-                return webOutcome.get();
-            }
-            CommandOutcome out = systemControl.launcher().launchApplication(userId, target, "OPERATOR");
-            return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
         }
 
         return new DirectIntentOutcome(false, null, false, "");
