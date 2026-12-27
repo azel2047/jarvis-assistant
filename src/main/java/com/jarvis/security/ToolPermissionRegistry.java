@@ -34,6 +34,7 @@ public class ToolPermissionRegistry {
         registerDefault("open_application", "Launch an authorized or registered desktop application", RiskLevel.LOW, false);
         registerDefault("system_info", "Query CPU, memory, disk, OS, and active process metrics", RiskLevel.LOW, false);
         registerDefault("set_volume", "Adjust system speaker volume or mute state", RiskLevel.LOW, false);
+        registerDefault("media_control", "Play, pause, or skip the active media player", RiskLevel.LOW, false);
         registerDefault("search_files", "Search files and read metadata in user directories", RiskLevel.LOW, false);
         registerDefault("read_file", "Read text content from a user-selected document", RiskLevel.LOW, false);
         registerDefault("capture_screen", "Capture active screen or region for OCR/visual analysis", RiskLevel.LOW, false);
@@ -77,6 +78,11 @@ public class ToolPermissionRegistry {
     }
 
     public ToolPermission getPermission(String toolName) {
+        if ("desktop_input".equals(toolName)) {
+            ToolPermission configured = permissions.get(toolName);
+            return new ToolPermission(0, toolName, "Confirmed desktop input", RiskLevel.HIGH,
+                    configured == null || configured.enabled(), true, OffsetDateTime.now());
+        }
         // Unregistered/unknown tools default to HIGH risk with mandatory confirmation!
         return permissions.getOrDefault(toolName, new ToolPermission(
                 0,

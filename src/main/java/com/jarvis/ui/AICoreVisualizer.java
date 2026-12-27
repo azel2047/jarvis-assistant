@@ -187,7 +187,7 @@ public class AICoreVisualizer extends Canvas {
             case LISTENING -> 3.0 + (smoothedAmplitude * 36.0 * (0.5 + 0.5 * Math.sin(theta * 5 + phaseRadians * 3)));
             case SPEAKING -> 4.0 + (12.5 * Math.abs(Math.sin(theta * 4 + phaseRadians * 4)));
             case PROCESSING, EXECUTING -> 3.0 + (7.5 * Math.abs(Math.cos(theta * 3 - phaseRadians * 2)));
-            case ERROR, OFFLINE -> (idx % 2 == 0) ? 4.5 : 2.0;
+            case ERROR, OFFLINE, CANCELLING, CANCELLED -> (idx % 2 == 0) ? 4.5 : 2.0;
             case IDLE -> 2.0 + (smoothedAmplitude * 18.0);
         };
     }
@@ -200,7 +200,8 @@ public class AICoreVisualizer extends Canvas {
             case SPEAKING -> Color.web("#63D9A1");
             case EXECUTING -> Color.web("#E9C16D");
             case ERROR -> Color.web("#E47777");
-            case OFFLINE -> Color.web("#8FA8BA");
+            case OFFLINE, CANCELLED -> Color.web("#8FA8BA");
+            case CANCELLING -> Color.web("#E9C16D");
         };
     }
 }

@@ -82,9 +82,9 @@ public class AIConfigView extends BorderPane {
         HBox.setHgrow(localCard, Priority.ALWAYS);
 
         // 2. Cloud Provider Panel
-        this.cloudNameField = new TextField(core.cloudProvider().displayName());
-        this.cloudUrlField = new TextField(core.cloudProvider().baseUrl());
-        this.cloudModelField = new TextField(core.cloudProvider().currentModel());
+        this.cloudNameField = new TextField("");
+        this.cloudUrlField = new TextField("");
+        this.cloudModelField = new TextField("");
         this.cloudApiKeyField = new PasswordField();
         cloudApiKeyField.setId("cloudApiKeyField");
         cloudApiKeyField.setPromptText(core.cloudProvider().isApiKeyConfigured()
@@ -184,7 +184,7 @@ public class AIConfigView extends BorderPane {
         core.config().saveUserConfig();
         try {
             core.settingsDao().upsertProviderConfig(
-                    "ollama-local", "Ollama Local Runtime", "OLLAMA", url, model, "llava:latest", "nomic-embed-text", null, true, 60
+                    "ollama-local", "Ollama Local Runtime", "OLLAMA", url, model, "qwen2.5vl:7b", "nomic-embed-text", null, true, 60
             );
         } catch (SQLException ignored) {
         }
@@ -206,9 +206,16 @@ public class AIConfigView extends BorderPane {
         core.cloudProvider().setDisplayName(name);
         core.cloudProvider().setBaseUrl(url);
         core.cloudProvider().setCurrentModel(model);
+        core.aiRegistry().setActiveCloudProviderId("cloud-openai");
         core.config().setProperty("jarvis.ai.cloud.providerName", name);
         core.config().setProperty("jarvis.ai.cloud.baseUrl", url);
         core.config().setProperty("jarvis.ai.cloud.model", model);
+        core.config().setProperty("jarvis.ai.cloud.activeProvider", "cloud-openai");
+        if (core.cloudProvider().isApiKeyConfigured()) {
+            core.aiRegistry().setAllowCloudInHybrid(true);
+            allowCloudInHybridCheck.setSelected(true);
+            core.config().setProperty("jarvis.ai.hybrid.allowCloud", "true");
+        }
         core.config().saveUserConfig();
         try {
             core.settingsDao().upsertProviderConfig(
@@ -217,7 +224,8 @@ public class AIConfigView extends BorderPane {
             );
         } catch (SQLException ignored) {
         }
-        diagnosticOutput.setText("Saved Cloud AI configuration (" + name + " • " + model + "). API key encrypted via SecretManager.");
+        core.setAssistantState(core.assistantState());
+        diagnosticOutput.setText("Saved & activated Cloud AI (" + name + " • " + model + "). API key encrypted via SecretManager.");
     }
 
     private void testCloud() {
@@ -248,6 +256,9 @@ public class AIConfigView extends BorderPane {
         busy.setPrefSize(18, 18);
         busy.setVisible(false);
 
+        ComboBox<String> active = new ComboBox<>(FXCollections.observableArrayList("ollama-cloud", "cloud-openai"));
+        active.setValue(core.aiRegistry().activeCloudProviderId());
+
         Runnable save = () -> {
             String raw = key.getText();
             if (raw != null && !raw.isBlank()) {
@@ -262,13 +273,6 @@ public class AIConfigView extends BorderPane {
             core.config().setProperty("jarvis.ai.ollamacloud.baseUrl", url.getText().trim());
             core.config().setProperty("jarvis.ai.ollamacloud.model", m);
             core.config().setProperty("jarvis.ai.ollamacloud.timeoutSeconds", String.valueOf(timeout.getValue()));
-            if (oc.isApiKeyConfigured()) {
-                core.aiRegistry().setActiveCloudProviderId("ollama-cloud");
-                core.aiRegistry().setAllowCloudInHybrid(true);
-                allowCloudInHybridCheck.setSelected(true);
-                core.config().setProperty("jarvis.ai.cloud.activeProvider", "ollama-cloud");
-                core.config().setProperty("jarvis.ai.hybrid.allowCloud", "true");
-            }
             core.config().saveUserConfig();
             try {
                 core.settingsDao().upsertProviderConfig("ollama-cloud", "Ollama Cloud", "OLLAMA_CLOUD",
@@ -284,6 +288,16 @@ public class AIConfigView extends BorderPane {
         btnSave.setOnAction(e -> {
             save.run();
             boolean hasKey = oc.isApiKeyConfigured();
+            if (hasKey) {
+                core.aiRegistry().setActiveCloudProviderId("ollama-cloud");
+                core.aiRegistry().setAllowCloudInHybrid(true);
+                allowCloudInHybridCheck.setSelected(true);
+                active.setValue("ollama-cloud");
+                core.config().setProperty("jarvis.ai.cloud.activeProvider", "ollama-cloud");
+                core.config().setProperty("jarvis.ai.hybrid.allowCloud", "true");
+                core.config().saveUserConfig();
+            }
+            core.setAssistantState(core.assistantState());
             status.getStyleClass().removeAll("badge-online", "badge-danger");
             status.getStyleClass().add(hasKey ? "badge-online" : "badge-danger");
             status.setText(hasKey ? "Key configured" : "No key configured");
@@ -315,13 +329,12 @@ public class AIConfigView extends BorderPane {
                     });
         });
 
-        ComboBox<String> active = new ComboBox<>(FXCollections.observableArrayList("ollama-cloud", "cloud-openai"));
-        active.setValue(core.aiRegistry().activeCloudProviderId());
         active.setOnAction(e -> {
             core.aiRegistry().setActiveCloudProviderId(active.getValue());
             core.config().setProperty("jarvis.ai.cloud.activeProvider", active.getValue());
             core.config().saveUserConfig();
-            diagnosticOutput.setText("Active cloud provider: " + active.getValue());
+            core.setAssistantState(core.assistantState());
+            diagnosticOutput.setText("Active cloud provider: " + core.aiRegistry().activeProviderSummary());
         });
 
         VBox card = new VBox(10,

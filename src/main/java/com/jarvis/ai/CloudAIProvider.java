@@ -1,6 +1,7 @@
 package com.jarvis.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jarvis.core.TaskCancellation;
 import com.jarvis.security.SecretManager;
 import com.jarvis.util.JsonUtil;
 
@@ -43,10 +44,10 @@ public class CloudAIProvider implements LLMProvider {
                            String secretKeyRef,
                            SecretManager secretManager,
                            int timeoutSeconds) {
-        this.displayName = displayName == null || displayName.isBlank() ? "Cloud AI (OpenAI-Compatible)" : displayName;
-        this.baseUrl = normalizeBaseUrl(baseUrl);
-        this.currentModel = currentModel == null || currentModel.isBlank() ? "gpt-4o-mini" : currentModel;
-        this.embeddingModel = embeddingModel == null || embeddingModel.isBlank() ? "text-embedding-3-small" : embeddingModel;
+        this.displayName = displayName == null ? "" : displayName.trim();
+        this.baseUrl = baseUrl == null || baseUrl.isBlank() ? "" : normalizeBaseUrl(baseUrl);
+        this.currentModel = currentModel == null ? "" : currentModel.trim();
+        this.embeddingModel = embeddingModel == null ? "" : embeddingModel.trim();
         this.secretKeyRef = secretKeyRef == null || secretKeyRef.isBlank() ? "JARVIS_CLOUD_API_KEY" : secretKeyRef;
         this.secretManager = secretManager;
         this.timeoutSeconds = Math.max(5, Math.min(600, timeoutSeconds));
@@ -74,9 +75,7 @@ public class CloudAIProvider implements LLMProvider {
     }
 
     public void setDisplayName(String displayName) {
-        if (displayName != null && !displayName.isBlank()) {
-            this.displayName = displayName.trim();
-        }
+        this.displayName = displayName == null ? "" : displayName.trim();
     }
 
     @Override
@@ -86,9 +85,7 @@ public class CloudAIProvider implements LLMProvider {
 
     @Override
     public void setCurrentModel(String model) {
-        if (model != null && !model.isBlank()) {
-            this.currentModel = model.trim();
-        }
+        this.currentModel = model == null ? "" : model.trim();
     }
 
     @Override
@@ -98,9 +95,7 @@ public class CloudAIProvider implements LLMProvider {
 
     @Override
     public void setBaseUrl(String baseUrl) {
-        if (baseUrl != null && !baseUrl.isBlank()) {
-            this.baseUrl = normalizeBaseUrl(baseUrl);
-        }
+        this.baseUrl = normalizeBaseUrl(baseUrl);
     }
 
     @Override
@@ -161,7 +156,9 @@ public class CloudAIProvider implements LLMProvider {
                 .GET()
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("HTTP " + resp.statusCode() + " from " + baseUrl + "/models");
             }
@@ -178,6 +175,7 @@ public class CloudAIProvider implements LLMProvider {
             return list;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted listing cloud models", e);
         }
     }
@@ -200,7 +198,9 @@ public class CloudAIProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("Cloud AI HTTP " + resp.statusCode() + ": " + secretManager.redact(resp.body()));
             }
@@ -209,6 +209,7 @@ public class CloudAIProvider implements LLMProvider {
             return new LLMResponse(content, displayName, currentModel, System.currentTimeMillis() - start, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted waiting for Cloud AI response", e);
         }
     }
@@ -232,36 +233,79 @@ public class CloudAIProvider implements LLMProvider {
                 .build();
 
         StringBuilder fullText = new StringBuilder();
+        StringBuilder reasoningFallback = new StringBuilder();
         try {
+            TaskCancellation.check();
             HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (resp.statusCode() >= 400) {
-                String err = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
-                throw new IOException("Cloud AI streaming HTTP " + resp.statusCode() + ": " + secretManager.redact(err));
-            }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+            try (InputStream body = resp.body();
+                 TaskCancellation.Registration registration = TaskCancellation.onCancel(() -> {
+                     try { body.close(); } catch (IOException ignored) { }
+                 });
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+                TaskCancellation.check();
+                if (resp.statusCode() >= 400) {
+                    String err = new String(body.readAllBytes(), StandardCharsets.UTF_8);
+                    throw new IOException("Cloud AI streaming HTTP " + resp.statusCode() + ": " + secretManager.redact(err));
+                }
                 String line;
                 while ((line = reader.readLine()) != null) {
+                    TaskCancellation.check();
                     String trimmed = line.trim();
-                    if (!trimmed.startsWith("data:")) {
+                    if (trimmed.isEmpty() || trimmed.startsWith(":")) {
                         continue;
                     }
-                    String data = trimmed.substring(5).trim();
+                    String data = trimmed.startsWith("data:") ? trimmed.substring(5).trim() : trimmed;
                     if ("[DONE]".equals(data)) {
                         break;
                     }
-                    JsonNode chunk = JsonUtil.readTree(data);
-                    String delta = chunk.path("choices").path(0).path("delta").path("content").asText("");
+                    JsonNode chunk;
+                    try {
+                        chunk = JsonUtil.readTree(data);
+                    } catch (IOException ignored) {
+                        continue;
+                    }
+                    if (chunk.has("error")) {
+                        String errMsg = chunk.path("error").path("message").asText(chunk.path("error").toString());
+                        throw new IOException("Cloud AI error (" + currentModel + "): " + secretManager.redact(errMsg));
+                    }
+                    JsonNode choice0 = chunk.path("choices").path(0);
+                    String delta = choice0.path("delta").path("content").asText("");
+                    if (delta.isEmpty()) {
+                        delta = choice0.path("message").path("content").asText("");
+                    }
                     if (!delta.isEmpty()) {
                         fullText.append(delta);
                         if (tokenCallback != null) {
+                            TaskCancellation.check();
                             tokenCallback.accept(delta);
+                        }
+                    } else {
+                        String reasoning = choice0.path("delta").path("reasoning_content").asText("");
+                        if (!reasoning.isEmpty()) {
+                            reasoningFallback.append(reasoning);
                         }
                     }
                 }
             }
+            TaskCancellation.check();
+            if (fullText.isEmpty() && !reasoningFallback.isEmpty()) {
+                fullText.append(reasoningFallback);
+                if (tokenCallback != null) {
+                    TaskCancellation.check();
+                    tokenCallback.accept(fullText.toString());
+                }
+            }
+            if (fullText.isEmpty()) {
+                throw new IOException("Cloud AI returned empty response for model '" + currentModel + "'.");
+            }
+            TaskCancellation.check();
             return new LLMResponse(fullText.toString(), displayName, currentModel, System.currentTimeMillis() - start, false);
+        } catch (IOException e) {
+            TaskCancellation.check();
+            throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted streaming from Cloud AI", e);
         }
     }
@@ -287,7 +331,9 @@ public class CloudAIProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("Cloud vision HTTP " + resp.statusCode() + ": " + secretManager.redact(resp.body()));
             }
@@ -296,6 +342,7 @@ public class CloudAIProvider implements LLMProvider {
             return new LLMResponse(content, displayName, currentModel, System.currentTimeMillis() - start, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted during Cloud visual analysis", e);
         }
     }
@@ -315,7 +362,9 @@ public class CloudAIProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("Cloud embedding HTTP " + resp.statusCode());
             }
@@ -330,6 +379,7 @@ public class CloudAIProvider implements LLMProvider {
             return vec;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted requesting Cloud embeddings", e);
         }
     }
@@ -354,7 +404,7 @@ public class CloudAIProvider implements LLMProvider {
 
     private String normalizeBaseUrl(String raw) {
         if (raw == null || raw.isBlank()) {
-            return "https://api.openai.com/v1";
+            return "";
         }
         String trimmed = raw.trim();
         return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;

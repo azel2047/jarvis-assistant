@@ -40,6 +40,7 @@ public class NaturalIntentRouter {
     private static final Pattern FILE_SEARCH_PATTERN = Pattern.compile("(?i)(?:search\\s+for\\s+(?:a\\s+)?file\\s+(?:named|called)\\s+|cari\\s+file\\s+(?:bernama\\s+)?)([\\w.\\-]+)");
     private static final Pattern OPEN_PROJECT_PATTERN = Pattern.compile("(?i)(?:open\\s+(?:my\\s+)?|buka\\s+proyek\\s+)([a-zA-Z0-9_\\-]+)\\s+project");
     private static final Pattern OPEN_APP_PATTERN = Pattern.compile("(?i)^(?:hey\\s+jarvis[,\\s]+|jarvis[,\\s]+)?(?:please\\s+|tolong\\s+)?(?:open|launch|buka|jalankan)\\s+(.+)$");
+    private static final Pattern COMPOUND_PROMPT_PATTERN = Pattern.compile("(?i)\\b(?:terus|trus|lalu|kemudian|sambil|dan|then|and|also|cek|check|lihat|cari|apakah|tanya|bilang)\\b|\\?");
     private static final Pattern WEB_SEARCH_PATTERN = Pattern.compile("(?i)(?:search\\s+the\\s+web\\s+for|search\\s+for|cari\\s+di\\s+web\\s+tentang|cari\\s+informasi)\\s+(.+)");
     private static final Pattern WEATHER_PATTERN = Pattern.compile("(?i)(?:weather\\s+in|what(?:'s|\\s+is)\\s+the\\s+weather(?:\\s+in)?|cuaca\\s+di)\\s*([a-zA-Z\\s]*)");
 
@@ -238,9 +239,15 @@ public class NaturalIntentRouter {
                 return new DirectIntentOutcome(true, "web_intelligence", false, wx.statusNote());
             }
             return new DirectIntentOutcome(true, "web_intelligence", true,
-                    String.format("Weather in %s: %.1f°C, %s, Wind %.1f km/h (Source: %s @ %s)",
+                    String.format(Locale.ROOT, "Weather in %s: %.1f°C, %s, Wind %.1f km/h (Source: %s @ %s)",
                             wx.locationName(), wx.temperatureCelsius(), wx.conditionDescription(),
                             wx.windSpeedKmh(), wx.sourceName(), wx.retrievedAt()));
+        }
+
+        // 11b. Media playback ("play music", "pause", "next track", "buka spotify terus play music")
+        Optional<DirectIntentOutcome> mediaOutcome = tryMediaIntent(cleaned, lower);
+        if (mediaOutcome.isPresent()) {
+            return mediaOutcome.get();
         }
 
         // 12. Open project / folder / application
@@ -273,11 +280,46 @@ public class NaturalIntentRouter {
             if (webOutcome.isPresent()) {
                 return webOutcome.get();
             }
+            // Let multi-step or conversational prompts (e.g. "buka chrome terus cek ...") go to LLM + tool calling
+            if (COMPOUND_PROMPT_PATTERN.matcher(target).find() || target.split("\\s+").length > 4) {
+                return new DirectIntentOutcome(false, null, false, "");
+            }
             CommandOutcome out = systemControl.launcher().launchApplication(userId, target, "OPERATOR");
             return new DirectIntentOutcome(true, "open_application", out.success(), out.summary());
         }
 
         return new DirectIntentOutcome(false, null, false, "");
+    }
+
+    private Optional<DirectIntentOutcome> tryMediaIntent(String cleaned, String lower) {
+        boolean play = lower.matches(".*\\b(?:play|putar|nyalakan)\\s+(?:music|musik|lagu|laguku|song|musiknya|lagu ini)\\b.*")
+                || lower.matches(".*\\b(?:buka|open)\\s+spotify\\s*(?:and|dan|terus|lalu)?\\s*(?:play|putar)?\\s*.*")
+                && lower.matches(".*\\b(?:play|putar|music|musik|lagu)\\b.*");
+        boolean pause = lower.matches(".*\\b(?:pause|jeda)\\s+(?:music|musik|lagu|lagunya|song|spotify)\\b.*");
+        boolean next = lower.matches(".*\\b(?:next|skip)\\s+(?:track|lagu|song|musik)\\b.*");
+        boolean previous = lower.matches(".*\\b(?:previous|prev|lagu sebelumnya|kembali ke lagu sebelumnya)\\b.*");
+
+        String action = play ? "PLAY" : pause ? "PAUSE" : next ? "NEXT" : previous ? "PREVIOUS" : null;
+        if (action == null) {
+            return Optional.empty();
+        }
+        if (play) {
+            systemControl.launcher().launchApplication(userId, "Spotify", "OPERATOR");
+        }
+        CommandOutcome out = switch (action) {
+            case "PLAY" -> systemControl.media().play();
+            case "PAUSE" -> systemControl.media().pause();
+            case "NEXT" -> systemControl.media().nextTrack();
+            default -> systemControl.media().previousTrack();
+        };
+        String done = switch (action) {
+            case "PLAY" -> "Playing music.";
+            case "PAUSE" -> "Music paused.";
+            case "NEXT" -> "Next track.";
+            default -> "Previous track.";
+        };
+        return Optional.of(new DirectIntentOutcome(true, "media_control", out.success(),
+                out.success() ? done : "Media control failed: " + out.summary()));
     }
 
     private Optional<DirectIntentOutcome> trySendWhatsAppIntent(String cleaned) {

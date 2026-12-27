@@ -6,6 +6,8 @@ public enum AssistantState {
     PROCESSING("Processing"),
     SPEAKING("Speaking"),
     EXECUTING("Executing"),
+    CANCELLING("Cancelling"),
+    CANCELLED("Cancelled"),
     ERROR("Error"),
     OFFLINE("Offline");
 

@@ -15,12 +15,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-public class SecurityDao {
-
-    private final DatabaseConnectionPool pool;
+public class SecurityDao extends BaseDao {
 
     public SecurityDao(DatabaseConnectionPool pool) {
-        this.pool = pool;
+        super(pool);
+    }
+
+    @Override
+    public String tableName() {
+        return "tool_permissions";
     }
 
     public List<ToolPermission> listPermissions() throws SQLException {

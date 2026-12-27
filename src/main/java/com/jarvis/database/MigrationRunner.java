@@ -26,7 +26,8 @@ public class MigrationRunner {
     private static final List<String> MIGRATION_FILES = List.of(
             "V001__initial_schema.sql",
             "V002__seed_defaults.sql",
-            "V003__ollama_cloud_provider.sql"
+            "V003__ollama_cloud_provider.sql",
+            "V004__conversation_sync.sql"
     );
 
     private final DatabaseConnectionPool pool;

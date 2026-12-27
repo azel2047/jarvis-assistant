@@ -74,7 +74,8 @@ public class AIProviderRegistry {
     }
 
     public synchronized LLMProvider localProvider() {
-        return providers.get(localProviderId);
+        LLMProvider local = providers.get(localProviderId);
+        return local != null && local.isLocal() ? local : null;
     }
 
     public synchronized LLMProvider cloudProvider() {
@@ -126,6 +127,10 @@ public class AIProviderRegistry {
     }
 
     public RoutingSelection selectProviderForQuery(String userPrompt) {
+        return selectProviderForQuery(userPrompt, isPrivacySensitive(userPrompt));
+    }
+
+    private RoutingSelection selectProviderForQuery(String userPrompt, boolean privacySensitive) {
         LLMProvider local = localProvider();
         LLMProvider cloud = cloudProvider();
 
@@ -133,7 +138,7 @@ public class AIProviderRegistry {
             case LOCAL -> new RoutingSelection(local, null, "LOCAL mode strictly enforces local Ollama inference.");
             case CLOUD -> new RoutingSelection(cloud, local, "CLOUD mode selected (" + (cloud != null ? cloud.displayName() : "unconfigured") + ") with local fallback.");
             case HYBRID -> {
-                if (isPrivacySensitive(userPrompt)) {
+                if (privacySensitive) {
                     yield new RoutingSelection(local, null, "HYBRID privacy guard: sensitive content kept strictly on local machine.");
                 }
                 if (!allowCloudInHybrid) {
@@ -148,7 +153,10 @@ public class AIProviderRegistry {
     }
 
     public LLMResponse routeAndStream(List<ChatTurn> turns, String rawUserQuery, double temperature, Consumer<String> tokenCallback) throws IOException {
-        RoutingSelection selection = selectProviderForQuery(rawUserQuery);
+        turns = List.copyOf(turns);
+        boolean privacySensitive = isPrivacySensitive(rawUserQuery)
+                || turns.stream().anyMatch(turn -> isPrivacySensitive(turn.role()) || isPrivacySensitive(turn.content()));
+        RoutingSelection selection = selectProviderForQuery(rawUserQuery, privacySensitive);
         LLMProvider primary = selection.primary();
         if (primary == null) {
             throw new IOException("No AI provider registered for mode " + currentMode);
@@ -169,7 +177,8 @@ public class AIProviderRegistry {
         } catch (IOException primaryEx) {
             LLMProvider fallback = selection.fallback();
             boolean fallbackPermitted = fallback != null
-                    && (fallback.isLocal() || (!isPrivacySensitive(rawUserQuery) && (allowCloudInHybrid || currentMode == AIMode.CLOUD)));
+                    && (fallback.isLocal() || (!privacySensitive
+                    && (currentMode == AIMode.CLOUD || (currentMode == AIMode.HYBRID && allowCloudInHybrid))));
 
             if (fallbackPermitted) {
                 log.warn("Primary provider '{}' failed ({}); falling back to '{}'",

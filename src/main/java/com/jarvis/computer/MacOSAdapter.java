@@ -2,9 +2,12 @@ package com.jarvis.computer;
 
 import com.jarvis.util.OSPlatform;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * macOS adapter utilizing AppleScript (osascript), `open -a`, Shortcuts (`shortcuts`), and `screencapture`.
@@ -18,12 +21,51 @@ public class MacOSAdapter implements OSAdapter {
 
     @Override
     public CommandOutcome openApplication(String appNameOrPath, List<String> args) {
+        CommandOutcome outcome = open(appNameOrPath, args);
+        if (outcome.success()) {
+            return outcome;
+        }
+        // Speech usually mangles app names ("anti Gravity" -> Antigravity); retry against installed bundles.
+        String spoken = normalize(appNameOrPath);
+        for (Path dir : appDirs()) {
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            try (var bundles = Files.newDirectoryStream(dir, "*.app")) {
+                for (Path bundle : bundles) {
+                    String name = bundle.getFileName().toString().replaceFirst("(?i)\\.app$", "");
+                    String candidate = normalize(name);
+                    if (!spoken.isEmpty() && (candidate.equals(spoken) || candidate.startsWith(spoken))) {
+                        return open(name, args);
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return outcome;
+    }
+
+    private CommandOutcome open(String appNameOrPath, List<String> args) {
         List<String> cmd = new ArrayList<>(List.of("open", "-a", appNameOrPath));
         if (args != null && !args.isEmpty()) {
             cmd.add("--args");
             cmd.addAll(args);
         }
         return ProcessRunner.run(cmd, 8);
+    }
+
+    private static List<Path> appDirs() {
+        String home = System.getProperty("user.home");
+        return List.of(
+                Path.of("/Applications"),
+                Path.of(home, "Applications"),
+                Path.of("/Applications/Utilities"),
+                Path.of("/System/Applications"),
+                Path.of("/System/Applications/Utilities"));
+    }
+
+    private static String normalize(String name) {
+        return name == null ? "" : name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     @Override
@@ -56,11 +98,18 @@ public class MacOSAdapter implements OSAdapter {
 
     @Override
     public CommandOutcome mediaControl(String action) {
-        String script = switch (action.toUpperCase()) {
-            case "NEXT" -> "tell application \"Music\" to next track";
-            case "PREVIOUS" -> "tell application \"Music\" to previous track";
-            default -> "tell application \"Music\" to playpause";
+        String verb = switch (action.toUpperCase()) {
+            case "NEXT" -> "next track";
+            case "PREVIOUS" -> "previous track";
+            case "PLAY" -> "play";
+            case "PAUSE" -> "pause";
+            default -> "playpause";
         };
+        String script = "if application \"Spotify\" is running then\n"
+                + "  tell application \"Spotify\" to " + verb + "\n"
+                + "else\n"
+                + "  tell application \"Music\" to " + verb + "\n"
+                + "end if";
         return ProcessRunner.run(List.of("osascript", "-e", script), 5);
     }
 

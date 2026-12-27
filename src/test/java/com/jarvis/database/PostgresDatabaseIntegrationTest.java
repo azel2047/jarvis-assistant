@@ -40,7 +40,7 @@ class PostgresDatabaseIntegrationTest {
     @BeforeAll
     static void initPool() {
         DatabaseConfig cfg = new DatabaseConfig(
-                "127.0.0.1", 5432, "jarvis_assistant_test", "jarvis", "jarvis_local_dev", 5, 1, 4000
+                "127.0.0.1", Integer.getInteger("jarvis.test.db.port", 5432), "jarvis_assistant_test", "jarvis", "jarvis_local_dev", 5, 1, 4000
         );
         pool = new DatabaseConnectionPool(cfg);
     }

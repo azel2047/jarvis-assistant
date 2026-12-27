@@ -3,10 +3,7 @@ package com.jarvis.ui.views;
 import com.jarvis.core.JarvisCore;
 import com.jarvis.database.DatabaseConfig;
 import com.jarvis.model.ConfigModels.DeviceSettings;
-import com.jarvis.model.MemoryCategory;
-import com.jarvis.model.MemoryItem;
 import com.jarvis.ui.JarvisAsync;
-import com.jarvis.util.JsonUtil;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
 import javafx.scene.control.Button;
@@ -21,12 +18,8 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 /**
  * SCREEN 11 — SETTINGS
@@ -95,7 +88,7 @@ public class SettingsView extends BorderPane {
                 new Label("JARVIS Personality Profile"), personalityBox,
                 minimizeTrayCheck,
                 launchStartupCheck,
-                new Label("Quick Command Overlay Shortcut (Also Ctrl+K)"), shortcutField,
+                new Label("Quick Command Shortcut"), shortcutField,
                 btnSaveGeneral
         );
         generalCard.getStyleClass().add("surface-panel");
@@ -155,7 +148,7 @@ public class SettingsView extends BorderPane {
                 new HBox(8, dbName, dbUser),
                 dbPass,
                 new HBox(8, btnCheckDb, btnReconnectDb),
-                new Label("BACKUP & RESTORE (MEMORIES & WORKFLOWS — SECRETS EXCLUDED)"),
+                new Label("BACKUP DATABASE (CHAT, MEMORY, PROJECTS, TASKS, REMINDERS, WORKFLOWS & SAFE SETTINGS)"),
                 backupPathField,
                 new HBox(8, btnBackup, btnRestore),
                 statusArea
@@ -178,42 +171,45 @@ public class SettingsView extends BorderPane {
     }
 
     private void exportBackup(Path target) {
+        if (!confirmBackup("Export database backup?",
+                "Save to " + target.toAbsolutePath() + "? Any existing file at this path will be replaced. "
+                        + "The JSON is not encrypted. Conversations and other free text may contain private information.")) return;
+        logStatus("Exporting PostgreSQL data...");
         JarvisAsync.run(() -> {
-            if (target.getParent() != null) {
-                Files.createDirectories(target.getParent());
-            }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("exportedAt", java.time.OffsetDateTime.now().toString());
-            payload.put("aiMode", core.aiRegistry().currentMode().name());
-            payload.put("memories", core.memoryService().listMemories(core.activeUserId(), null));
-            Files.writeString(target, JsonUtil.toJson(payload), StandardCharsets.UTF_8);
-            return "Exported sanitized backup (zero API keys) to " + target;
+            new com.jarvis.database.ApplicationBackupService(core.dbPool(), core.activeUserId())
+                    .exportBackup(target, core.secretManager()::redact);
+            return "Backup saved to " + target.toAbsolutePath()
+                    + ". Credentials and security settings excluded. Free text can still contain private information.";
         }, this::logStatus, err -> logStatus("Backup failed: " + err.getMessage()));
     }
 
-    @SuppressWarnings("unchecked")
     private void importBackup(Path source) {
+        if (!Files.isRegularFile(source)) {
+            logStatus("Backup file not found: " + source);
+            return;
+        }
+        if (!confirmBackup("Import backup as new copies?",
+                "Import " + source.toAbsolutePath() + " into the active user? Existing records stay unchanged. "
+                        + "Memories, projects and workflows receive new names. Existing settings are kept. "
+                        + "Imported workflows stay disabled; reminders stay dismissed. Only import files you trust. "
+                        + "Restart JARVIS after import to refresh cached data.")) return;
+        logStatus("Validating and importing backup...");
         JarvisAsync.run(() -> {
-            if (!Files.exists(source)) {
-                return "Backup file not found: " + source;
-            }
-            String json = Files.readString(source, StandardCharsets.UTF_8);
-            Map<String, Object> map = JsonUtil.toMap(json);
-            Object memObj = map.get("memories");
-            int restored = 0;
-            if (memObj instanceof List<?> list) {
-                for (Object raw : list) {
-                    if (raw instanceof Map<?, ?> m) {
-                        String cat = String.valueOf(m.get("category"));
-                        String key = String.valueOf(m.get("memoryKey"));
-                        String content = String.valueOf(m.get("content"));
-                        core.memoryService().saveMemory(core.activeUserId(), MemoryCategory.valueOf(cat), key, content, 6, "RESTORE");
-                        restored++;
-                    }
-                }
-            }
-            return "Restored " + restored + " memory records from " + source;
-        }, this::logStatus, err -> logStatus("Restore failed: " + err.getMessage()));
+            var result = new com.jarvis.database.ApplicationBackupService(core.dbPool(), core.activeUserId()).importBackup(source);
+            return "Imported " + result.insertedRows() + " rows. Kept " + result.skippedSettings()
+                    + " existing settings. Restart JARVIS to refresh cached data. Review disabled workflows and dismissed reminders.";
+        }, this::logStatus, err -> logStatus("Restore failed; no rows imported: " + err.getMessage()));
+    }
+
+    private boolean confirmBackup(String title, String message) {
+        javafx.scene.control.Alert dialog = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
+                message, javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
+        dialog.setTitle(title);
+        dialog.setHeaderText(title);
+        if (getScene() != null) dialog.initOwner(getScene().getWindow());
+        ((Button) dialog.getDialogPane().lookupButton(javafx.scene.control.ButtonType.OK)).setDefaultButton(false);
+        ((Button) dialog.getDialogPane().lookupButton(javafx.scene.control.ButtonType.CANCEL)).setDefaultButton(true);
+        return dialog.showAndWait().filter(javafx.scene.control.ButtonType.OK::equals).isPresent();
     }
 
     private void logStatus(String msg) {

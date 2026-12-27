@@ -28,7 +28,7 @@
 
                 <Button fx:id="btnOpenChat" text="History" styleClass="hud-icon-button" onAction="#showConversations"/>
                 <Button fx:id="btnGlobalMute" text="Mute Mic" styleClass="hud-icon-button" onAction="#onToggleMicMute"/>
-                <Button fx:id="btnQuickCommand" text="Cmd+K" styleClass="hud-icon-button" onAction="#onOpenQuickCommand"/>
+                <Button fx:id="btnQuickCommand" text="Command" styleClass="hud-icon-button" onAction="#onOpenQuickCommand"/>
                 <Button fx:id="btnNotifications" text="Alerts (0)" styleClass="hud-icon-button" onAction="#onToggleNotifications"/>
             </HBox>
         </top>

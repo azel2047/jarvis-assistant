@@ -8,9 +8,6 @@ import javafx.application.Platform;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
-import javafx.scene.input.KeyCode;
-import javafx.scene.input.KeyCodeCombination;
-import javafx.scene.input.KeyCombination;
 import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,16 +46,6 @@ public class JarvisApplication extends Application {
             scene.getStylesheets().add(cssUrl.toExternalForm());
         }
 
-        // Global in-app shortcuts: Ctrl+K and Ctrl+Shift+Space open Quick Command Overlay
-        scene.getAccelerators().put(
-                new KeyCodeCombination(KeyCode.K, KeyCombination.SHORTCUT_DOWN),
-                controller::onOpenQuickCommand
-        );
-        scene.getAccelerators().put(
-                new KeyCodeCombination(KeyCode.SPACE, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN),
-                controller::onOpenQuickCommand
-        );
-
         primaryStage.setTitle("J.A.R.V.I.S — Just A Rather Very Intelligent System");
         primaryStage.setMinWidth(1040);
         primaryStage.setMinHeight(680);
@@ -66,7 +53,6 @@ public class JarvisApplication extends Application {
 
         this.trayInstalled = trayManager.installIfSupported(
                 primaryStage,
-                controller::onOpenQuickCommand,
                 () -> {
                     Platform.setImplicitExit(true);
                     primaryStage.close();

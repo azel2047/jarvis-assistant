@@ -15,12 +15,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-public class SettingsDao {
-
-    private final DatabaseConnectionPool pool;
+public class SettingsDao extends BaseDao {
 
     public SettingsDao(DatabaseConnectionPool pool) {
-        this.pool = pool;
+        super(pool);
+    }
+
+    @Override
+    public String tableName() {
+        return "ai_provider_configs";
     }
 
     public RegisteredApp upsertApplication(long userId, String appName, String aliases, String execPath,

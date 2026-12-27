@@ -1,32 +1,30 @@
 #!/usr/bin/env bash
-# ============================================================================
-# J.A.R.V.I.S Native Linux x64 Packaging Script (Maven + jpackage)
-# Produces self-contained runnable app-image (and optional .deb installer)
-# ============================================================================
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT_DIR}"
-
-echo "[1/3] Building shaded runnable JAR..."
+[[ "$(uname -s)" == Linux ]] || { printf '%s\n' 'Run this script on Linux.' >&2; exit 1; }
+[[ ! -e dist/JARVIS ]] || { printf '%s\n' 'dist/JARVIS already exists. Move it before packaging.' >&2; exit 1; }
+command -v jpackage >/dev/null
 mvn package -DskipTests -B
-
-mkdir -p target/pkg-staging dist
-rm -rf target/pkg-staging/* dist/JARVIS
-cp target/jarvis-assistant-1.0.0.jar target/pkg-staging/
-
-echo "[2/3] Building self-contained Linux x64 native desktop bundle via jpackage..."
+STAGING="$(mktemp -d "${ROOT_DIR}/target/pkg-staging.XXXXXX")"
+trap 'rm -rf "$STAGING"' EXIT
+cp target/jarvis-assistant-1.0.0.jar "$STAGING/"
+mkdir -p "$STAGING/voice-engine"
+# Ship source resources only, never local environments, caches, models or credentials.
+for resource in jarvis_voice_daemon.py requirements.txt wakeword/detector.py speech/whisper_stt.py tts/piper_tts.py; do
+  mkdir -p "$STAGING/voice-engine/$(dirname "$resource")"
+  cp "voice-engine/$resource" "$STAGING/voice-engine/$resource"
+done
+mkdir -p dist
 jpackage \
   --type app-image \
   --name JARVIS \
-  --input target/pkg-staging \
+  --input "$STAGING" \
   --main-jar jarvis-assistant-1.0.0.jar \
   --main-class com.jarvis.app.JarvisLauncher \
   --app-version 1.0.0 \
   --vendor "J.A.R.V.I.S Engineering" \
-  --description "Just A Rather Very Intelligent System — Personal AI Desktop Assistant" \
+  --description "Personal AI Desktop Assistant" \
   --dest dist
-
-cp -r voice-engine dist/JARVIS/
-
-echo "[3/3] Linux x64 standalone desktop bundle created at: ${ROOT_DIR}/dist/JARVIS/bin/JARVIS"
+printf '%s\n' 'Linux app-image created at dist/JARVIS/bin/JARVIS. Python and voice models must be installed separately.'

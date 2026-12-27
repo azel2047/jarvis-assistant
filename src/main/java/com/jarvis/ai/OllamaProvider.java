@@ -1,9 +1,16 @@
 package com.jarvis.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jarvis.core.TaskCancellation;
 import com.jarvis.util.JsonUtil;
 
+import javax.imageio.ImageIO;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -14,6 +21,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +31,8 @@ import java.util.function.Consumer;
  * Real Ollama REST API adapter (/api/chat, /api/tags, /api/embeddings) supporting NDJSON streaming and vision.
  */
 public class OllamaProvider implements LLMProvider {
+
+    private static final int MAX_VISION_WIDTH = 1280;
 
     private final HttpClient httpClient;
     private volatile String baseUrl;
@@ -34,7 +44,7 @@ public class OllamaProvider implements LLMProvider {
     public OllamaProvider(String baseUrl, String currentModel, String visionModel, String embeddingModel, int timeoutSeconds) {
         this.baseUrl = normalizeBaseUrl(baseUrl);
         this.currentModel = currentModel;
-        this.visionModel = visionModel == null || visionModel.isBlank() ? "llava:latest" : visionModel;
+        this.visionModel = visionModel == null || visionModel.isBlank() ? "qwen2.5vl:7b" : visionModel;
         this.embeddingModel = embeddingModel == null || embeddingModel.isBlank() ? "nomic-embed-text" : embeddingModel;
         this.timeoutSeconds = Math.max(5, timeoutSeconds);
         this.httpClient = HttpClient.newBuilder()
@@ -132,7 +142,9 @@ public class OllamaProvider implements LLMProvider {
                 .GET()
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("HTTP " + resp.statusCode() + " from Ollama /api/tags");
             }
@@ -150,8 +162,12 @@ public class OllamaProvider implements LLMProvider {
             return models;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted querying Ollama models", e);
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;
         } catch (Exception e) {
+            TaskCancellation.check();
             throw new IOException("Ollama unreachable at " + baseUrl + ": " + e.getMessage(), e);
         }
     }
@@ -172,7 +188,9 @@ public class OllamaProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("Ollama error HTTP " + resp.statusCode() + ": " + resp.body());
             }
@@ -181,6 +199,7 @@ public class OllamaProvider implements LLMProvider {
             return new LLMResponse(content, displayName(), currentModel, System.currentTimeMillis() - start, true);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted waiting for Ollama completion", e);
         }
     }
@@ -203,14 +222,21 @@ public class OllamaProvider implements LLMProvider {
 
         StringBuilder fullText = new StringBuilder();
         try {
+            TaskCancellation.check();
             HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (resp.statusCode() >= 400) {
-                String errBody = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
-                throw new IOException("Ollama streaming HTTP " + resp.statusCode() + ": " + errBody);
-            }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+            try (InputStream body = resp.body();
+                 TaskCancellation.Registration registration = TaskCancellation.onCancel(() -> {
+                     try { body.close(); } catch (IOException ignored) { }
+                 });
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+                TaskCancellation.check();
+                if (resp.statusCode() >= 400) {
+                    String errBody = new String(body.readAllBytes(), StandardCharsets.UTF_8);
+                    throw new IOException("Ollama streaming HTTP " + resp.statusCode() + ": " + errBody);
+                }
                 String line;
                 while ((line = reader.readLine()) != null) {
+                    TaskCancellation.check();
                     if (line.isBlank()) {
                         continue;
                     }
@@ -219,6 +245,7 @@ public class OllamaProvider implements LLMProvider {
                     if (!token.isEmpty()) {
                         fullText.append(token);
                         if (tokenCallback != null) {
+                            TaskCancellation.check();
                             tokenCallback.accept(token);
                         }
                     }
@@ -227,9 +254,14 @@ public class OllamaProvider implements LLMProvider {
                     }
                 }
             }
+            TaskCancellation.check();
             return new LLMResponse(fullText.toString(), displayName(), currentModel, System.currentTimeMillis() - start, true);
+        } catch (IOException e) {
+            TaskCancellation.check();
+            throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted streaming from Ollama", e);
         }
     }
@@ -240,7 +272,7 @@ public class OllamaProvider implements LLMProvider {
         Map<String, Object> userMsg = new LinkedHashMap<>();
         userMsg.put("role", "user");
         userMsg.put("content", prompt);
-        userMsg.put("images", List.of(base64Png));
+        userMsg.put("images", List.of(downscale(base64Png)));
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", visionModel);
@@ -254,7 +286,9 @@ public class OllamaProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("Ollama vision HTTP " + resp.statusCode() + ": " + resp.body());
             }
@@ -263,7 +297,40 @@ public class OllamaProvider implements LLMProvider {
             return new LLMResponse(content, displayName(), visionModel, System.currentTimeMillis() - start, true);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted during Ollama visual analysis", e);
+        }
+    }
+
+    /**
+     * llava resizes anything large to 336px anyway, but stops reading fine text (and starts inventing
+     * apps) when handed a 2560px capture. Downscale to 1280px first so OCR-ish reads stay grounded.
+     */
+    static String downscale(String base64Png) {
+        if (base64Png == null || base64Png.isEmpty()) {
+            return base64Png;
+        }
+        try {
+            byte[] raw = Base64.getDecoder().decode(base64Png);
+            BufferedImage src = ImageIO.read(new ByteArrayInputStream(raw));
+            if (src == null || src.getWidth() <= MAX_VISION_WIDTH) {
+                return base64Png;
+            }
+            double ratio = (double) MAX_VISION_WIDTH / src.getWidth();
+            BufferedImage scaled = new BufferedImage(MAX_VISION_WIDTH,
+                    Math.max(1, (int) Math.round(src.getHeight() * ratio)), BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = scaled.createGraphics();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(src, 0, 0, scaled.getWidth(), scaled.getHeight(), null);
+            } finally {
+                g.dispose();
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ImageIO.write(scaled, "png", out);
+            return Base64.getEncoder().encodeToString(out.toByteArray());
+        } catch (IOException | IllegalArgumentException e) {
+            return base64Png;
         }
     }
 
@@ -280,7 +347,9 @@ public class OllamaProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException("Ollama embedding HTTP " + resp.statusCode());
             }
@@ -295,6 +364,7 @@ public class OllamaProvider implements LLMProvider {
             return vec;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted requesting Ollama embeddings", e);
         }
     }

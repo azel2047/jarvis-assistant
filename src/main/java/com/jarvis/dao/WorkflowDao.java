@@ -16,14 +16,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-public class WorkflowDao {
+public class WorkflowDao extends BaseDao {
 
-    private final DatabaseConnectionPool pool;
     private final TransactionManager txManager;
 
     public WorkflowDao(DatabaseConnectionPool pool) {
-        this.pool = pool;
+        super(pool);
         this.txManager = new TransactionManager(pool);
+    }
+
+    @Override
+    public String tableName() {
+        return "automation_workflows";
     }
 
     public Workflow saveWorkflowWithSteps(long userId, String name, String description, String triggerPhrase,

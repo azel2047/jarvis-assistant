@@ -2,6 +2,7 @@ package com.jarvis.memory;
 
 import com.jarvis.ai.AIProviderRegistry;
 import com.jarvis.ai.LLMProvider;
+import com.jarvis.model.AIMode;
 
 import java.io.IOException;
 import java.util.Locale;
@@ -40,7 +41,8 @@ public class EmbeddingService {
                 } catch (IOException ignored) {
                 }
             }
-            if (providerRegistry.isAllowCloudInHybrid() && !providerRegistry.isPrivacySensitive(text)) {
+            if (providerRegistry.currentMode() != AIMode.LOCAL
+                    && providerRegistry.isAllowCloudInHybrid() && !providerRegistry.isPrivacySensitive(text)) {
                 LLMProvider cloud = providerRegistry.cloudProvider();
                 if (cloud != null) {
                     try {

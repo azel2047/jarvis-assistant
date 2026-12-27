@@ -37,18 +37,36 @@ public class VoiceSidecarClient implements AutoCloseable {
     private volatile DoubleConsumer wakeWordEventCallback;
 
     public VoiceSidecarClient(Path sidecarScript) {
-        this(sidecarScript, resolvePythonBinary());
+        this(com.jarvis.util.RuntimePaths.resource(sidecarScript),
+                resolvePythonBinary(com.jarvis.util.RuntimePaths.resource(sidecarScript)));
     }
 
     public VoiceSidecarClient(Path sidecarScript, String pythonBinary) {
-        this.sidecarScript = sidecarScript;
+        this.sidecarScript = com.jarvis.util.RuntimePaths.resource(sidecarScript);
         this.pythonBinary = pythonBinary;
     }
 
-    private static String resolvePythonBinary() {
-        Path venvPy = Path.of("voice-engine", ".venv", "bin", "python3");
-        if (Files.isExecutable(venvPy)) {
-            return venvPy.toAbsolutePath().toString();
+    public String pythonBinary() {
+        return pythonBinary;
+    }
+
+    static String resolvePythonBinary(Path sidecarScript) {
+        String envPython = System.getenv("JARVIS_PYTHON");
+        if (envPython != null && !envPython.isBlank() && Files.isExecutable(Path.of(envPython.trim()))) {
+            return envPython.trim();
+        }
+        Path sidecarDir = (sidecarScript != null && sidecarScript.toAbsolutePath().getParent() != null)
+                ? sidecarScript.toAbsolutePath().getParent()
+                : com.jarvis.util.RuntimePaths.resource(Path.of("voice-engine/jarvis_voice_daemon.py")).getParent();
+        for (Path candidate : java.util.List.of(
+                sidecarDir.resolve(".venv").resolve("bin").resolve("python3"),
+                sidecarDir.resolve(".venv").resolve("Scripts").resolve("python.exe"),
+                Path.of("/opt/homebrew/bin/python3"),
+                Path.of("/usr/local/bin/python3")
+        )) {
+            if (Files.isExecutable(candidate)) {
+                return candidate.toAbsolutePath().toString();
+            }
         }
         return "python3";
     }
@@ -63,6 +81,15 @@ public class VoiceSidecarClient implements AutoCloseable {
         }
         try {
             ProcessBuilder pb = new ProcessBuilder(pythonBinary, sidecarScript.toAbsolutePath().toString());
+            // GUI-launched IDEs (e.g. IntelliJ IDEA on macOS) omit /usr/local/bin and /opt/homebrew/bin from PATH
+            if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
+                Map<String, String> env = pb.environment();
+                String currentPath = env.getOrDefault("PATH", "/usr/bin:/bin");
+                String extra = "/opt/homebrew/bin:/usr/local/bin";
+                if (!currentPath.contains("/usr/local/bin")) {
+                    env.put("PATH", extra + ":" + currentPath);
+                }
+            }
             this.process = pb.start();
             this.stdinWriter = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
             Thread readerThread = new Thread(this::readStdoutLoop, "jarvis-voice-sidecar-reader");

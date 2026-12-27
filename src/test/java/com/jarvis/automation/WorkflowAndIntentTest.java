@@ -51,6 +51,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -122,6 +124,8 @@ class WorkflowAndIntentTest {
         OSAdapter mockOs = mock(OSAdapter.class);
         when(mockOs.setVolumePercent(anyInt())).thenReturn(new OSAdapter.CommandOutcome(true, 0, "ok", ""));
         when(mockOs.getVolumePercent()).thenReturn(40);
+        when(mockOs.mediaControl(anyString())).thenReturn(new OSAdapter.CommandOutcome(true, 0, "ok", ""));
+        when(mockOs.openApplication(anyString(), anyList())).thenReturn(new OSAdapter.CommandOutcome(true, 0, "ok", ""));
 
         OSAdapterRegistry osReg = new OSAdapterRegistry();
         osReg.overrideActiveAdapter(mockOs);
@@ -179,5 +183,19 @@ class WorkflowAndIntentTest {
         var wxRes = router.tryHandleDirectIntent("Weather in Jakarta");
         assertTrue(wxRes.handled());
         assertTrue(wxRes.responseText().contains("29.5°C"));
+
+        // 5. Multi-step prompt starting with "buka ..." must fall through to LLM + tool calling
+        var multiStep = router.tryHandleDirectIntent("buka chrome terus cek ada folder p05 ga di folder EDA");
+        assertFalse(multiStep.handled());
+
+        // 6. Media playback intents
+        var playRes = router.tryHandleDirectIntent("open spotify and play music");
+        assertTrue(playRes.handled());
+        assertEquals("media_control", playRes.toolName());
+        assertTrue(playRes.toolSuccess());
+        var pauseRes = router.tryHandleDirectIntent("pause music");
+        assertTrue(pauseRes.handled());
+        assertTrue(pauseRes.responseText().contains("paused"));
+        assertTrue(router.tryHandleDirectIntent("play music").handled());
     }
 }

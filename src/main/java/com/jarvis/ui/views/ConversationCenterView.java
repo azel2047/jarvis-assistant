@@ -110,7 +110,10 @@ public class ConversationCenterView extends BorderPane {
         btnSend.getStyleClass().add("primary-button");
         btnSend.setOnAction(e -> sendMessage());
 
-        HBox sendBar = new HBox(10, messageInput, btnSend);
+        Button btnStop = new Button("Stop");
+        btnStop.setId("btnConvStop");
+        btnStop.setOnAction(e -> core.cancelActiveTask());
+        HBox sendBar = new HBox(10, messageInput, btnSend, btnStop);
 
         VBox centerBox = new VBox(10, transcriptHeader, transcriptArea, sendBar);
         centerBox.getStyleClass().add("surface-panel");

@@ -1,6 +1,8 @@
 package com.jarvis.security;
 
 import com.jarvis.dao.SecurityDao;
+import com.jarvis.core.TaskCancellation;
+import java.util.concurrent.CancellationException;
 import com.jarvis.model.SecurityModels.ActionApproval;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,25 +45,39 @@ public class ActionApprovalService {
     }
 
     public boolean requestApprovalBlocking(String toolName, RiskLevel riskLevel, String summary, String rawParams, String requestedBy, long timeoutSeconds) {
+        TaskCancellation.check();
         ActionApproval approval = createPendingApproval(toolName, riskLevel, summary, rawParams, requestedBy);
         CompletableFuture<Boolean> future = pendingFutures.get(approval.id());
 
-        Function<ActionApproval, CompletableFuture<Boolean>> handler = this.interactiveApprovalHandler;
-        if (handler != null) {
-            handler.apply(approval).whenComplete((approved, err) -> {
-                if (err != null) {
-                    resolveApproval(approval.id(), false, "UI_ERROR");
-                } else {
-                    resolveApproval(approval.id(), Boolean.TRUE.equals(approved), "OPERATOR_MODAL");
-                }
-            });
-        }
-
-        try {
-            return Boolean.TRUE.equals(future.get(Math.max(1, timeoutSeconds), TimeUnit.SECONDS));
+        try (TaskCancellation.Registration registration = TaskCancellation.onCancel(() -> future.cancel(false))) {
+            TaskCancellation.check();
+            Function<ActionApproval, CompletableFuture<Boolean>> handler = this.interactiveApprovalHandler;
+            if (handler != null) {
+                CompletableFuture<Boolean> dialog = handler.apply(approval);
+                future.whenComplete((approved, err) -> {
+                    if (!dialog.isDone()) dialog.complete(false);
+                });
+                dialog.whenComplete((approved, err) ->
+                        resolveApproval(approval.id(), err == null && Boolean.TRUE.equals(approved),
+                                err == null ? "OPERATOR_MODAL" : "UI_ERROR"));
+            }
+            boolean approved = Boolean.TRUE.equals(future.get(Math.max(1, timeoutSeconds), TimeUnit.SECONDS));
+            TaskCancellation.check();
+            return approved;
+        } catch (InterruptedException e) {
+            future.cancel(false);
+            resolveApproval(approval.id(), false, "CANCELLED");
+            Thread.currentThread().interrupt();
+            TaskCancellation.check();
+            return false;
+        } catch (CancellationException e) {
+            future.cancel(false);
+            resolveApproval(approval.id(), false, "CANCELLED");
+            throw e;
         } catch (Exception e) {
-            log.warn("Approval request #{} for '{}' timed out or was interrupted -> DENIED", approval.id(), toolName);
-            resolveApproval(approval.id(), false, "TIMEOUT");
+            log.warn("Approval request #{} for '{}' failed or timed out: DENIED", approval.id(), toolName);
+            resolveApproval(approval.id(), false, "TIMEOUT_OR_ERROR");
+            TaskCancellation.check();
             return false;
         }
     }
@@ -97,7 +113,14 @@ public class ActionApprovalService {
         return created;
     }
 
-    public ActionApproval resolveApproval(long approvalId, boolean approved, String decidedBy) {
+    public synchronized ActionApproval resolveApproval(long approvalId, boolean approved, String decidedBy) {
+        ActionApproval previous = localApprovals.get(approvalId);
+        if (previous != null && !"PENDING".equals(previous.status())) return previous;
+        CompletableFuture<Boolean> future = pendingFutures.remove(approvalId);
+        if (future != null && future.isCancelled()) {
+            approved = false;
+            decidedBy = "CANCELLED";
+        }
         ActionApproval updated = null;
         if (securityDao != null) {
             try {
@@ -126,7 +149,6 @@ public class ActionApprovalService {
                     decidedBy
             );
         }
-        CompletableFuture<Boolean> future = pendingFutures.remove(approvalId);
         if (future != null && !future.isDone()) {
             future.complete(approved);
         }

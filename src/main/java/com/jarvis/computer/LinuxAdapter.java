@@ -79,6 +79,8 @@ public class LinuxAdapter implements OSAdapter {
         String mprisMethod = switch (action.toUpperCase()) {
             case "NEXT" -> "Next";
             case "PREVIOUS" -> "Previous";
+            case "PLAY" -> "Play";
+            case "PAUSE" -> "Pause";
             default -> "PlayPause";
         };
         return ProcessRunner.run(List.of(

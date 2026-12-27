@@ -1,6 +1,7 @@
 package com.jarvis.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jarvis.core.TaskCancellation;
 import com.jarvis.security.SecretManager;
 import com.jarvis.util.JsonUtil;
 
@@ -173,7 +174,9 @@ public class OllamaCloudProvider implements LLMProvider {
                 .GET()
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(modelsReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() == 200) {
                 List<String> parsed = parseModelIds(resp.body());
                 if (!parsed.isEmpty()) {
@@ -192,7 +195,9 @@ public class OllamaCloudProvider implements LLMProvider {
                     .header("Accept", "application/json")
                     .GET()
                     .build();
+            TaskCancellation.check();
             HttpResponse<String> tagsResp = httpClient.send(tagsReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (tagsResp.statusCode() == 200) {
                 return parseModelIds(tagsResp.body());
             }
@@ -204,6 +209,7 @@ public class OllamaCloudProvider implements LLMProvider {
             throw translateIoException(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted while querying Ollama Cloud models", e);
         }
     }
@@ -228,7 +234,9 @@ public class OllamaCloudProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException(formatHttpStatusError(resp.statusCode(), resp.body()));
             }
@@ -242,6 +250,7 @@ public class OllamaCloudProvider implements LLMProvider {
             throw translateIoException(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted waiting for Ollama Cloud completion", e);
         }
     }
@@ -267,15 +276,23 @@ public class OllamaCloudProvider implements LLMProvider {
                 .build();
 
         StringBuilder fullText = new StringBuilder();
+        StringBuilder reasoningFallback = new StringBuilder();
         try {
+            TaskCancellation.check();
             HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (resp.statusCode() >= 400) {
-                String errBody = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
-                throw new IOException(formatHttpStatusError(resp.statusCode(), errBody));
-            }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+            try (InputStream body = resp.body();
+                 TaskCancellation.Registration registration = TaskCancellation.onCancel(() -> {
+                     try { body.close(); } catch (IOException ignored) { }
+                 });
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+                TaskCancellation.check();
+                if (resp.statusCode() >= 400) {
+                    String errBody = new String(body.readAllBytes(), StandardCharsets.UTF_8);
+                    throw new IOException(formatHttpStatusError(resp.statusCode(), errBody));
+                }
                 String line;
                 while ((line = reader.readLine()) != null) {
+                    TaskCancellation.check();
                     String trimmed = line.trim();
                     if (trimmed.isEmpty() || trimmed.startsWith(":")) {
                         continue;
@@ -284,24 +301,56 @@ public class OllamaCloudProvider implements LLMProvider {
                     if ("[DONE]".equals(jsonPayload)) {
                         break;
                     }
-                    JsonNode chunk = JsonUtil.readTree(jsonPayload);
-                    String delta = chunk.path("choices").path(0).path("delta").path("content").asText("");
+                    JsonNode chunk;
+                    try {
+                        chunk = JsonUtil.readTree(jsonPayload);
+                    } catch (IOException ignored) {
+                        continue;
+                    }
+                    if (chunk.has("error")) {
+                        String errMsg = chunk.path("error").path("message").asText(chunk.path("error").toString());
+                        throw new IOException("Ollama Cloud error (" + currentModel + "): " + secretManager.redact(errMsg));
+                    }
+                    JsonNode choice0 = chunk.path("choices").path(0);
+                    String delta = choice0.path("delta").path("content").asText("");
+                    if (delta.isEmpty()) {
+                        delta = choice0.path("message").path("content").asText("");
+                    }
                     if (delta.isEmpty() && chunk.has("message")) {
                         delta = chunk.path("message").path("content").asText("");
                     }
                     if (!delta.isEmpty()) {
                         fullText.append(delta);
                         if (tokenCallback != null) {
+                            TaskCancellation.check();
                             tokenCallback.accept(delta);
+                        }
+                    } else {
+                        String reasoning = choice0.path("delta").path("reasoning_content").asText("");
+                        if (!reasoning.isEmpty()) {
+                            reasoningFallback.append(reasoning);
                         }
                     }
                 }
             }
+            TaskCancellation.check();
+            if (fullText.isEmpty() && !reasoningFallback.isEmpty()) {
+                fullText.append(reasoningFallback);
+                if (tokenCallback != null) {
+                    TaskCancellation.check();
+                    tokenCallback.accept(fullText.toString());
+                }
+            }
+            if (fullText.isEmpty()) {
+                throw new IOException("Ollama Cloud returned empty response for model '" + currentModel + "'.");
+            }
+            TaskCancellation.check();
             return new LLMResponse(fullText.toString(), displayName(), currentModel, System.currentTimeMillis() - start, false);
         } catch (IOException e) {
             throw translateIoException(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted streaming from Ollama Cloud", e);
         }
     }
@@ -328,7 +377,9 @@ public class OllamaCloudProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException(formatHttpStatusError(resp.statusCode(), resp.body()));
             }
@@ -339,6 +390,7 @@ public class OllamaCloudProvider implements LLMProvider {
             throw translateIoException(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted during Ollama Cloud visual analysis", e);
         }
     }
@@ -355,7 +407,9 @@ public class OllamaCloudProvider implements LLMProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(JsonUtil.toJson(payload), StandardCharsets.UTF_8))
                 .build();
         try {
+            TaskCancellation.check();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            TaskCancellation.check();
             if (resp.statusCode() >= 400) {
                 throw new IOException(formatHttpStatusError(resp.statusCode(), resp.body()));
             }
@@ -372,6 +426,7 @@ public class OllamaCloudProvider implements LLMProvider {
             throw translateIoException(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            TaskCancellation.check();
             throw new IOException("Interrupted requesting Ollama Cloud embeddings", e);
         }
     }
@@ -425,6 +480,7 @@ public class OllamaCloudProvider implements LLMProvider {
     }
 
     private IOException translateIoException(IOException e) {
+        TaskCancellation.check();
         if (e instanceof HttpTimeoutException) {
             return new IOException("Ollama Cloud request timed out after " + timeoutSeconds + "s (" + baseUrl + ")", e);
         }

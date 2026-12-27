@@ -14,15 +14,20 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
-public class ConversationDao {
+public class ConversationDao extends BaseDao {
 
-    private final DatabaseConnectionPool pool;
     private final TransactionManager txManager;
 
     public ConversationDao(DatabaseConnectionPool pool) {
-        this.pool = pool;
+        super(pool);
         this.txManager = new TransactionManager(pool);
+    }
+
+    @Override
+    public String tableName() {
+        return "conversations";
     }
 
     public Conversation createConversation(long userId, String title, AIMode mode, String providerName, String modelName) throws SQLException {
@@ -157,12 +162,18 @@ public class ConversationDao {
     }
 
     public List<Message> listMessages(long conversationId, int limit) throws SQLException {
+        if (limit < 1) {
+            throw new IllegalArgumentException("Message limit must be positive");
+        }
         String sql = """
-                SELECT id, conversation_id, role, content, provider_used, model_used, tool_name, tool_input_json, tool_status, latency_ms, created_at
-                FROM messages
-                WHERE conversation_id = ?
+                SELECT * FROM (
+                    SELECT id, conversation_id, role, content, provider_used, model_used, tool_name, tool_input_json, tool_status, latency_ms, created_at
+                    FROM messages
+                    WHERE conversation_id = ?
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                ) recent
                 ORDER BY created_at ASC, id ASC
-                LIMIT ?
                 """;
         List<Message> messages = new ArrayList<>();
         try (Connection conn = pool.getConnection();
@@ -176,6 +187,140 @@ public class ConversationDao {
             }
         }
         return messages;
+    }
+
+    public java.util.Map<UUID, Long> findAppliedOperations(List<UUID> operationIds) throws SQLException {
+        if (operationIds.isEmpty()) return java.util.Map.of();
+        java.util.Map<UUID, Long> results = new java.util.HashMap<>();
+        try (Connection conn = pool.getConnection()) {
+            java.sql.Array ids = conn.createArrayOf("uuid", operationIds.toArray());
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT operation_id, result_id FROM conversation_sync_operations WHERE operation_id = ANY (?) AND result_id IS NOT NULL")) {
+                ps.setArray(1, ids);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) results.put(rs.getObject("operation_id", UUID.class), rs.getLong("result_id"));
+                }
+            } finally {
+                ids.free();
+            }
+        }
+        return results;
+    }
+
+    public long replayCreate(UUID operationId, Conversation conversation) throws SQLException {
+        return replay(operationId, "CREATE", conn -> {
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO conversations (user_id, title, ai_mode, provider_name, model_name, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                    """)) {
+                ps.setLong(1, conversation.userId());
+                ps.setString(2, conversation.title());
+                ps.setString(3, conversation.aiMode().name());
+                ps.setString(4, conversation.providerName());
+                ps.setString(5, conversation.modelName());
+                ps.setObject(6, conversation.createdAt());
+                ps.setObject(7, conversation.updatedAt());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) throw new SQLException("Conversation insert returned no ID");
+                    return rs.getLong(1);
+                }
+            }
+        });
+    }
+
+    public long replayMessage(UUID operationId, long conversationId, Message message) throws SQLException {
+        return replay(operationId, "MESSAGE", conn -> {
+            long id;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO messages (conversation_id, role, content, provider_used, model_used, tool_name,
+                                          tool_input_json, tool_status, latency_ms, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                    """)) {
+                ps.setLong(1, conversationId);
+                ps.setString(2, message.role());
+                ps.setString(3, message.content());
+                ps.setString(4, message.providerUsed());
+                ps.setString(5, message.modelUsed());
+                ps.setString(6, message.toolName());
+                ps.setString(7, message.toolInputJson());
+                ps.setString(8, message.toolStatus());
+                ps.setLong(9, message.latencyMs());
+                ps.setObject(10, message.createdAt());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) throw new SQLException("Message insert returned no ID");
+                    id = rs.getLong(1);
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE conversations SET updated_at = GREATEST(updated_at, ?) WHERE id = ?")) {
+                ps.setObject(1, message.createdAt());
+                ps.setLong(2, conversationId);
+                ps.executeUpdate();
+            }
+            return id;
+        });
+    }
+
+    public long replayDelete(UUID operationId, long conversationId) throws SQLException {
+        return replay(operationId, "DELETE", conn -> {
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM conversations WHERE id = ?")) {
+                ps.setLong(1, conversationId);
+                ps.executeUpdate();
+            }
+            return conversationId;
+        });
+    }
+
+    public long replayMetadata(UUID operationId, long conversationId, String title, String summary) throws SQLException {
+        return replay(operationId, "METADATA", conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE conversations SET title = COALESCE(?, title), summary = COALESCE(?, summary) WHERE id = ?")) {
+                ps.setString(1, title);
+                ps.setString(2, summary);
+                ps.setLong(3, conversationId);
+                if (ps.executeUpdate() != 1) throw new SQLException("Conversation no longer exists");
+            }
+            return conversationId;
+        });
+    }
+
+    private long replay(UUID operationId, String kind, TransactionManager.SqlCallback<Long> action) throws SQLException {
+        return txManager.inTransaction(conn -> {
+            // The ledger survives conversation deletion so an uncertain commit cannot resurrect history.
+            boolean claimed;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO conversation_sync_operations (operation_id, operation_kind)
+                    VALUES (?, ?) ON CONFLICT (operation_id) DO NOTHING RETURNING operation_id
+                    """)) {
+                ps.setObject(1, operationId);
+                ps.setString(2, kind);
+                try (ResultSet rs = ps.executeQuery()) {
+                    claimed = rs.next();
+                }
+            }
+            if (!claimed) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT result_id, operation_kind FROM conversation_sync_operations WHERE operation_id = ?")) {
+                    ps.setObject(1, operationId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next() || !kind.equals(rs.getString("operation_kind"))) {
+                            throw new SQLException("Invalid conversation sync operation");
+                        }
+                        long result = rs.getLong("result_id");
+                        if (rs.wasNull()) throw new SQLException("Incomplete conversation sync operation");
+                        return result;
+                    }
+                }
+            }
+            long result = action.execute(conn);
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE conversation_sync_operations SET result_id = ? WHERE operation_id = ?")) {
+                ps.setLong(1, result);
+                ps.setObject(2, operationId);
+                ps.executeUpdate();
+            }
+            return result;
+        });
     }
 
     private Conversation mapConversation(ResultSet rs) throws SQLException {

@@ -12,12 +12,15 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
-public class UserDao {
-
-    private final DatabaseConnectionPool pool;
+public class UserDao extends BaseDao {
 
     public UserDao(DatabaseConnectionPool pool) {
-        this.pool = pool;
+        super(pool);
+    }
+
+    @Override
+    public String tableName() {
+        return "users";
     }
 
     public Optional<User> findPrimaryUser() throws SQLException {

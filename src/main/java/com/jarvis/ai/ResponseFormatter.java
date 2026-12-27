@@ -10,7 +10,8 @@ import java.util.regex.Pattern;
  */
 public class ResponseFormatter {
 
-    private static final Pattern TOOL_BLOCK_STRIP = Pattern.compile("```tool_call\\s*\\{.*?\\}\\s*```", Pattern.DOTALL);
+    private static final Pattern TOOL_BLOCK_STRIP = Pattern.compile("```(?:tool_call|json)?\\s*\\{\\s*\"tool\"\\s*:.*?\\}\\s*```", Pattern.DOTALL);
+    private static final Pattern BARE_TOOL_OBJECT = Pattern.compile("^\\s*\\{\\s*\"tool\"\\s*:.*\\}\\s*$", Pattern.DOTALL);
     private static final Pattern CODE_BLOCK_STRIP = Pattern.compile("```.*?```", Pattern.DOTALL);
     private static final Pattern MARKDOWN_SYMBOLS = Pattern.compile("[*_`#>~]+");
 
@@ -25,6 +26,9 @@ public class ResponseFormatter {
             return "";
         }
         String withoutToolCalls = TOOL_BLOCK_STRIP.matcher(rawResponse).replaceAll("").trim();
+        if (BARE_TOOL_OBJECT.matcher(withoutToolCalls).matches()) {
+            withoutToolCalls = "";
+        }
         return secretManager.redact(withoutToolCalls);
     }
 

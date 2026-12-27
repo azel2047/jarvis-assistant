@@ -16,11 +16,11 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.testfx.api.FxRobot;
 import org.testfx.framework.junit5.ApplicationExtension;
 import org.testfx.framework.junit5.Start;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,7 +33,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class JarvisJavaFXUITest {
 
     private static JarvisCore testCore;
-    private static Path tempHome;
+    @TempDir
+    static Path tempHome;
     private MainShellController controller;
 
     @BeforeAll
@@ -45,10 +46,10 @@ class JarvisJavaFXUITest {
         System.setProperty("prism.order", "sw");
         System.setProperty("prism.text", "t2k");
 
-        tempHome = Files.createTempDirectory("jarvis_ui_test_");
         SecretManager sm = new SecretManager(tempHome.resolve("vault.json"));
         SecureConfigurationService cfg = new SecureConfigurationService(sm, tempHome.resolve("jarvis.properties"));
         cfg.setProperty("jarvis.db.name", "jarvis_assistant_test");
+        cfg.setProperty("jarvis.conversations.directory", tempHome.resolve("conversations").toString());
         testCore = new JarvisCore(sm, cfg);
     }
 

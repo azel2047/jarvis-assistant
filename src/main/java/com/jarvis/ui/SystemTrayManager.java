@@ -20,7 +20,7 @@ public class SystemTrayManager implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(SystemTrayManager.class);
     private TrayIcon trayIcon;
 
-    public boolean installIfSupported(Stage primaryStage, Runnable onQuickCommand, Runnable onFullShutdown) {
+    public boolean installIfSupported(Stage primaryStage, Runnable onFullShutdown) {
         if (GraphicsEnvironment.isHeadless() || !SystemTray.isSupported()) {
             return false;
         }
@@ -41,14 +41,10 @@ public class SystemTrayManager implements AutoCloseable {
                 primaryStage.toFront();
             }));
 
-            MenuItem quickItem = new MenuItem("Quick Command");
-            quickItem.addActionListener(e -> Platform.runLater(onQuickCommand));
-
             MenuItem quitItem = new MenuItem("Exit J.A.R.V.I.S");
             quitItem.addActionListener(e -> Platform.runLater(onFullShutdown));
 
             menu.add(openItem);
-            menu.add(quickItem);
             menu.addSeparator();
             menu.add(quitItem);
 

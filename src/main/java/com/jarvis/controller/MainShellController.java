@@ -130,11 +130,13 @@ public class MainShellController {
         }
 
         // Auto-start Hands-Free ("Hello JARVIS") on launch whenever a hardware mic is available
-        JarvisAsync.run(
-                () -> core.voice().setAlwaysListening(true, 0.55),
-                ok -> refreshHeaderTelemetry(),
-                null
-        );
+        if (core.config().getBoolean("jarvis.voice.autoStart", false)) {
+            JarvisAsync.run(
+                    () -> core.voice().setAlwaysListening(true, 0.55),
+                    ok -> refreshHeaderTelemetry(),
+                    null
+            );
+        }
 
         installNavigationShortcuts();
         refreshHeaderTelemetry();
@@ -220,6 +222,7 @@ public class MainShellController {
     private CompletableFuture<Boolean> promptOperatorApproval(ActionApproval approval) {
         CompletableFuture<Boolean> fut = new CompletableFuture<>();
         JarvisAsync.ui(() -> {
+            if (fut.isDone()) return;
             ButtonType approveBtn = new ButtonType("Approve Action", ButtonBar.ButtonData.OK_DONE);
             ButtonType rejectBtn = new ButtonType("Reject", ButtonBar.ButtonData.CANCEL_CLOSE);
 
@@ -230,6 +233,9 @@ public class MainShellController {
                     + "\nParameters: " + approval.parametersRedacted()
                     + "\nRequested By: " + approval.requestedBy());
 
+            alert.initModality(javafx.stage.Modality.NONE);
+            fut.whenComplete((approved, error) -> JarvisAsync.ui(alert::close));
+            if (fut.isDone()) return;
             Optional<ButtonType> result = alert.showAndWait();
             fut.complete(result.isPresent() && result.get() == approveBtn);
             securityView.refreshAll();
@@ -291,7 +297,7 @@ public class MainShellController {
     @FXML
     public void onOpenQuickCommand() {
         TextInputDialog dialog = new TextInputDialog();
-        dialog.setTitle("J.A.R.V.I.S Quick Command Overlay");
+        dialog.setTitle("J.A.R.V.I.S Quick Command");
         dialog.setHeaderText("Execute Immediate Natural Command (English / Bahasa Indonesia)");
         dialog.setContentText("Command:");
         dialog.showAndWait().ifPresent(cmd -> {

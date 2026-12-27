@@ -14,6 +14,7 @@ import java.util.Locale;
 /**
  * Analyzes visible UI and error dialogs strictly grounded in captured screen pixels and OCR text.
  * Supports bilingual queries (e.g., "JARVIS, kenapa error ini?" or "Analyze my screen").
+ * Images and OCR stay local in every AI mode; no separate image-cloud consent exists.
  */
 public class VisualAnalysisService {
 
@@ -58,8 +59,7 @@ public class VisualAnalysisService {
                 + "Rule: Only make claims directly supported by the captured image or extracted OCR text.";
 
         if (providerRegistry != null && !snapshot.base64Png().isBlank()) {
-            var selection = providerRegistry.selectProviderForQuery(question);
-            LLMProvider primary = selection.primary();
+            LLMProvider primary = providerRegistry.localProvider();
             if (primary != null) {
                 try {
                     return primary.analyzeImage(groundedPrompt, snapshot.base64Png()).content();
@@ -69,7 +69,9 @@ public class VisualAnalysisService {
             }
         }
 
-        return buildDeterministicGroundedDiagnosis(snapshot);
+        return "Image analysis is local-only: separate image-cloud consent is not configured. "
+                + "Using local OCR diagnostics because local image analysis is unavailable.\n"
+                + buildDeterministicGroundedDiagnosis(snapshot);
     }
 
     private String buildDeterministicGroundedDiagnosis(ScreenContextSnapshot snapshot) {

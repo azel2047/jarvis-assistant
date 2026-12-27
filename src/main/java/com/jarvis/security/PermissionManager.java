@@ -32,6 +32,7 @@ public class PermissionManager {
     }
 
     public AuthorizationDecision authorize(String toolName, String actionSummary, String parametersJson, String actor) {
+        com.jarvis.core.TaskCancellation.check();
         if (toolName == null || toolName.isBlank()) {
             auditLogService.record("PERMISSION", "EMPTY_TOOL", RiskLevel.HIGH, "DENIED", "Empty tool name blocked", actor);
             return new AuthorizationDecision(false, "Tool name is missing.", RiskLevel.HIGH);
@@ -72,6 +73,7 @@ public class PermissionManager {
             }
         }
 
+        com.jarvis.core.TaskCancellation.check();
         auditLogService.record("PERMISSION", toolName, perm.riskLevel(), "SUCCESS",
                 "Authorized action: " + actionSummary, actor);
         return new AuthorizationDecision(true, "Authorized", perm.riskLevel());

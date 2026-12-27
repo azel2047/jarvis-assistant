@@ -18,14 +18,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-public class MemoryDao {
+public class MemoryDao extends BaseDao {
 
-    private final DatabaseConnectionPool pool;
     private final TransactionManager txManager;
 
     public MemoryDao(DatabaseConnectionPool pool) {
-        this.pool = pool;
+        super(pool);
         this.txManager = new TransactionManager(pool);
+    }
+
+    @Override
+    public String tableName() {
+        return "memories";
     }
 
     public MemoryItem upsertMemory(long userId, MemoryCategory category, String key, String content,

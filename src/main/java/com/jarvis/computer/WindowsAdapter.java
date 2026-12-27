@@ -55,6 +55,8 @@ public class WindowsAdapter implements OSAdapter {
         int keyChar = switch (action.toUpperCase()) {
             case "NEXT" -> 176;
             case "PREVIOUS" -> 177;
+            case "PLAY" -> 179;
+            case "PAUSE" -> 179;
             default -> 179;
         };
         String ps = "(New-Object -ComObject WScript.Shell).SendKeys([char]" + keyChar + ")";

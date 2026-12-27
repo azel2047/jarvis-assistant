@@ -35,6 +35,8 @@ class VoiceAndVisionIntegrationTest {
     @Test
     void pythonVoiceSidecarRespondsToJsonRpcHealthAndWhisperChecks() throws Exception {
         try (VoiceSidecarClient sidecar = new VoiceSidecarClient(Path.of("voice-engine/jarvis_voice_daemon.py"))) {
+            assertNotNull(sidecar.pythonBinary());
+            assertFalse(sidecar.pythonBinary().isBlank());
             JsonNode health = sidecar.sendRequest("health", Map.of(), 5);
             assertTrue(health.path("ok").asBoolean(false));
             assertTrue(health.has("openWakeWord"));

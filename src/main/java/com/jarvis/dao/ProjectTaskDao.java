@@ -15,12 +15,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-public class ProjectTaskDao {
-
-    private final DatabaseConnectionPool pool;
+public class ProjectTaskDao extends BaseDao {
 
     public ProjectTaskDao(DatabaseConnectionPool pool) {
-        this.pool = pool;
+        super(pool);
+    }
+
+    @Override
+    public String tableName() {
+        return "projects";
     }
 
     public Project upsertProject(long userId, String name, String rootPath, String ideCommand, String description, String techStack) throws SQLException {
