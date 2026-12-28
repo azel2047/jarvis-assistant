@@ -1,0 +1,117 @@
+Tolong ganti seluruh teks pada template presentasi Canva ini dengan materi presentasi project kuliah di bawah ini.
+
+ATURAN PENTING:
+1. Pertahankan desain, tata letak, palet warna, font, dan elemen grafis dari template yang sedang saya buka. Jangan merusak hierarki visual template.
+2. Buat tepat 12 slide (tambah atau kurangi halaman template bila perlu agar pas 12 slide).
+3. Gunakan Bahasa Indonesia yang ringkas, profesional, dan mudah dibaca dari proyektor (maksimal 3–5 poin pendek per slide, jangan membuat paragraf panjang).
+4. Untuk area gambar/diagram/screenshot yang saya tandai dengan [TEMPEL: ...], cukup sisakan frame/placeholder gambar dengan caption kecil tersebut agar saya bisa menempel gambar aslinya nanti.
+
+=== ISI 12 SLIDE ===
+
+SLIDE 1 — COVER
+- Judul Utama: J.A.R.V.I.S
+- Subjudul: Just A Rather Very Intelligent System — Aplikasi Asisten Desktop AI Lintas Platform Berbasis Java 21 & PostgreSQL
+- Info Tambahan:
+  Laporan Presentasi Project Akhir Pemrograman Berorientasi Objek (PBO)
+  Kelompok: [Isi Nama Kelompok] | Rombel: [Isi Rombel]
+  Anggota: [Nama 1], [Nama 2], [Nama 3], [Nama 4], [Nama 5]
+  Dosen Pengampu: Nasrul, M.Kom.
+  Teknik Informatika — STT Terpadu Nurul Fikri (2026)
+- Visual: [TEMPEL: Logo STT-NF]
+
+SLIDE 2 — LATAR BELAKANG & SOLUSI
+- Judul: Masalah & Solusi
+- Kolom Kiri (Masalah):
+  - AI web terpisah dari aplikasi & sistem operasi lokal
+  - Data percakapan & memori tidak persisten di database sendiri
+  - Tidak bisa beroperasi saat koneksi internet terputus
+- Kolom Kanan (Solusi J.A.R.V.I.S):
+  - Asisten desktop lintas platform (macOS, Windows, Linux) berbasis Java 21
+  - Arsitektur AI Hybrid (Lokal Ollama + Cloud) & PostgreSQL 16
+  - Kontrol suara real-time dengan tata kelola keamanan Zero-Trust
+
+SLIDE 3 — ARSITEKTUR SISTEM
+- Judul: Arsitektur Modular J.A.R.V.I.S
+- Poin Singkat:
+  - Presentation Layer: JavaFX 21 (11 layar operasional + Orbital HUD)
+  - Core Orchestrator: JarvisCore (pola Facade & Composition)
+  - Intelligence Layer: Hybrid AI Router, Memory Engine, Tool Calling
+  - Platform & Persistence: OSAdapter, Python Voice Sidecar, PostgreSQL 16 (HikariCP)
+- Visual: [TEMPEL: Diagram Arsitektur 4 Lapis]
+
+SLIDE 4 — DESAIN DATABASE (ERD 19 TABEL)
+- Judul: Basis Data Relasional PostgreSQL (19 Entitas)
+- Poin Singkat:
+  - 19 tabel terhubung foreign key + migrasi otomatis V001–V004
+  - Relasi 1:N (users → conversations → messages, projects → tasks, workflows → steps)
+  - Relasi 1:0..1 (memories → memory_embeddings) & 1:1 (voice_settings, device_settings)
+  - Persistensi DB-first dengan fallback jurnal lokal (ConversationJournal)
+- Visual: [TEMPEL: Gambar docs/erd_jarvis_19_tables.png]
+
+SLIDE 5 — PENERAPAN PBO: DAO, JDBC & SQL JOIN
+- Judul: Penerapan Konsep PBO pada Lapisan Data
+- Poin Singkat:
+  - Enkapsulasi & JDBC: KoneksiDB membungkus HikariCP pool
+  - Interface & Abstract Class: JarvisDao → BaseDao (tableName(), countRows())
+  - Inheritance: 7 kelas DAO mewarisi BaseDao (UserDao, ConversationDao, MemoryDao, dll.)
+  - Keamanan & JOIN: 100% PreparedStatement (?) + SQL LEFT JOIN pencarian percakapan
+- Visual: [TEMPEL: Screenshot Potongan Kode BaseDao & ConversationDao LEFT JOIN]
+
+SLIDE 6 — POLIMORFISME AI CORE & TOOL CALLING
+- Judul: Polimorfisme LLMProvider & Eksekusi Aksi
+- Poin Singkat:
+  - Interface LLMProvider dengan 3 implementasi: OllamaProvider, OllamaCloudProvider, CloudAIProvider
+  - AIProviderRegistry memilih provider dinamis (LOCAL / CLOUD / HYBRID) + auto-fallback
+  - NaturalIntentRouter: eksekusi langsung tanpa LLM (buka app, media, WhatsApp, screenshot & rekam layar ke ~/Documents)
+  - ToolCallingEngine: tool terverifikasi (open_application, open_url, send_whatsapp, capture_screen, record_screen)
+- Visual: [TEMPEL: Diagram Polimorfisme LLMProvider & Alur Tool Calling]
+
+SLIDE 7 — ANTARMUKA JAVAFX 21 (11 LAYAR)
+- Judul: Antarmuka Desktop Modern (11 Layar)
+- Poin Singkat:
+  - 11 layar mewarisi BorderPane + AICoreVisualizer mewarisi Canvas
+  - Main AI Core (Orbital HUD), Conversation & Memory Center (CRUD + Filter + JOIN)
+  - System Control, Automation, Computer Vision, Intelligence, AI Config, Voice Lab, Security, Settings
+- Visual: [TEMPEL: Kolase Screenshot Main AI Core HUD, Conversation Center, dan AI Config]
+
+SLIDE 8 — ARSITEKTUR SUARA HYBRID & INTERUPSI INSTAN
+- Judul: Voice Intelligence & Interupsi Real-Time
+- Poin Singkat:
+  - Polimorfisme SpeechToTextEngine: Hybrid Gemini Audio (gemini-3.5-flash-lite) + fallback lokal whisper.cpp (VAD 50 ms, pre-roll 500 ms)
+  - Polimorfisme TextToSpeechEngine: Gemini Live Native Audio 24 kHz (suara Fenrir) + cache respon "Ya?" (<50 ms)
+  - Tanya & perintah langsung tanpa wake word (dengan filter anti-noise & anti-halusinasi)
+  - Interupsi instan kapan saja lewat tombol Space (potong & bicara) atau Esc (berhenti)
+- Visual: [TEMPEL: Diagram Alur Mic → VAD → Hybrid STT → JarvisCore → Gemini Live TTS]
+
+SLIDE 9 — KEAMANAN ZERO-TRUST & LINTAS PLATFORM
+- Judul: Tata Kelola Keamanan & OSAdapter
+- Poin Singkat:
+  - Interface OSAdapter → MacOSAdapter, WindowsAdapter, LinuxAdapter
+  - SecretManager: OS Keychain native + fallback AES-256-GCM, tanpa kredensial plaintext
+  - PermissionManager: klasifikasi risiko LOW, MEDIUM, dan HIGH
+  - Aksi HIGH-risk (hapus file, kirim WhatsApp, desktop input) wajib dialog konfirmasi + tercatat di Audit Log
+- Visual: [TEMPEL: Screenshot Dialog Approval HIGH-Risk & Tabel Audit Log Security Center]
+
+SLIDE 10 — PENGUJIAN OTOMATIS (111 TEST)
+- Judul: Verifikasi Kualitas — 111 Pengujian Otomatis
+- Poin Singkat:
+  - JUnit 5 + Mockito + TestFX dijalankan lewat Maven Surefire (JDK 21)
+  - Hasil: 111 test dijalankan, 0 gagal, 0 error (2 opt-in skipped)
+  - Cakupan: AI routing, DB/Journal sync, privasi lokal, pembatalan task, enkripsi kredensial, STT/TTS Gemini Live, & UI JavaFX
+- Visual: [TEMPEL: Screenshot Terminal Hasil mvn test (111 run, 0 fail, BUILD SUCCESS)]
+
+SLIDE 11 — LIVE DEMO
+- Judul: Live Demo Aplikasi J.A.R.V.I.S
+- Skenario Demo:
+  1. Navigasi 11 layar & pencarian percakapan berbasis SQL LEFT JOIN
+  2. Perintah desktop deterministik: Screenshot & rekam layar langsung ke ~/Documents
+  3. Tanya AI + suara Gemini Live (Fenrir) + interupsi instan tombol Space
+  4. Keamanan HIGH-risk: Kirim WhatsApp → Modal Approval → Reject → Cek Audit Log
+
+SLIDE 12 — KESIMPULAN & PENUTUP
+- Judul: Kesimpulan & Tanya Jawab
+- Poin Singkat:
+  - Seluruh materi PBO diterapkan nyata: Enkapsulasi, Inheritance, Abstract Class, Interface, Polymorphism, JDBC, SQL JOIN, & Unit Testing
+  - 19 tabel PostgreSQL, 11 layar JavaFX, suara Hybrid Gemini Live, & 111 pengujian lulus
+  - Source Code: github.com/azel2047/jarvis-assistant
+- Penutup Besar: Terima Kasih — Sesi Tanya Jawab
