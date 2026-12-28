@@ -12,31 +12,31 @@
 
 | Urutan | Pembicara | Slide | Fokus Materi & File di IntelliJ | Durasi |
 |---|---|---|---|---|
-| 1 | **Anggota 1** | Slide 1–3 | Pembukaan, masalah, solusi, & arsitektur `JarvisApplication` + `JarvisCore` | 2 menit |
-| 2 | **Anggota 2** | Slide 4–5 | ERD 19 tabel, `KoneksiDB`, `JarvisDao` (Interface), `BaseDao` (Abstract Class), 7 DAO, `LEFT JOIN` & `PreparedStatement` | 3 menit |
-| 3 | **Anggota 3** | Slide 6 | Polimorfisme `LLMProvider`, `AIProviderRegistry`, `NaturalIntentRouter`, & `ToolCallingEngine` | 2,5 menit |
-| 4 | **Anggota 4** | Slide 7–8 | 11 layar JavaFX (`BorderPane`, `Canvas`), Hybrid STT (`GeminiSttEngine` + `WhisperCppEngine`), TTS Gemini Live (`Fenrir`), & interupsi `Space`/`Esc` | 2,5 menit |
-| 5 | **Anggota 5** | Slide 9–12 | `OSAdapter`, Zero-Trust `PermissionManager`, `SecretManager`, 111 test JUnit 5, & **Live Demo** + Penutup | 4–5 menit |
+| 1 | **Ugroseno Dwi Prakastyo** | Slide 1–3 | Pembukaan, masalah, solusi, & arsitektur `JarvisApplication` + `JarvisCore` | 2 menit |
+| 2 | **Ridho Addin** | Slide 4–5 | ERD 19 tabel, `KoneksiDB`, `JarvisDao` (Interface), `BaseDao` (Abstract Class), 7 DAO, `LEFT JOIN` & `PreparedStatement` | 3 menit |
+| 3 | **Abdul Basith Hilmy** | Slide 6 | Polimorfisme `LLMProvider`, `AIProviderRegistry`, `NaturalIntentRouter`, & `ToolCallingEngine` | 2,5 menit |
+| 4 | **Muhammad Yusuf Fathurrahman** | Slide 7–8 | 11 layar JavaFX (`BorderPane`, `Canvas`), Hybrid STT (`GeminiSttEngine` + `WhisperCppEngine`), TTS Gemini Live (`Fenrir`), & interupsi `Space`/`Esc` | 2,5 menit |
+| 5 | **Mulki Fahrudien** | Slide 9–12 | `OSAdapter`, Zero-Trust `PermissionManager`, `SecretManager`, 111 test JUnit 5, & **Live Demo** + Penutup | 4–5 menit |
 
 ---
 
 ## Naskah Siap Baca Per Anggota
 
-### Anggota 1 — Pembukaan, Masalah, & Arsitektur Inti (Slide 1–3 | ~2 Menit)
+### 1. Ugroseno Dwi Prakastyo — Pembukaan, Masalah, & Arsitektur Inti (Slide 1–3 | ~2 Menit)
 
 **Slide 1 (Cover):**
-> "Assalamu'alaikum warahmatullahi wabarakatuh. Selamat pagi/siang Pak Nasrul dan teman-teman sekalian. Perkenalkan kami dari Kelompok [Nama Kelompok], beranggotakan 5 orang: [sebutkan 5 nama]. Hari ini kami akan mempresentasikan project akhir Pemrograman Berorientasi Objek kami, yaitu **J.A.R.V.I.S — Just A Rather Very Intelligent System**, aplikasi asisten desktop AI lintas platform berbasis Java 21, JavaFX 21, dan PostgreSQL 16."
+> "Assalamu'alaikum warahmatullahi wabarakatuh. Selamat pagi/siang Pak Nasrul dan teman-teman sekalian. Perkenalkan kami dari kelompok project J.A.R.V.I.S, beranggotakan 5 orang: saya sendiri **Ugroseno Dwi Prakastyo**, lalu **Ridho Addin**, **Abdul Basith Hilmy**, **Muhammad Yusuf Fathurrahman**, dan **Mulki Fahrudien**. Hari ini kami akan mempresentasikan project akhir Pemrograman Berorientasi Objek kami, yaitu **J.A.R.V.I.S — Just A Rather Very Intelligent System**, aplikasi asisten desktop AI lintas platform berbasis Java 21, JavaFX 21, dan PostgreSQL 16."
 
 **Slide 2 (Masalah & Solusi):**
 > "Latar belakang project ini sederhana: saat mahasiswa atau developer bekerja, kami terus berpindah-pindah antar aplikasi—buka browser, kirim pesan, ambil screenshot, cek sistem, dan bertanya ke AI di web. Masalahnya, AI berbasis web terpisah dari sistem operasi lokal, datanya tidak tersimpan di database lokal, dan tidak bisa dipakai saat offline.
 > Karena itu kami membangun J.A.R.V.I.S: asisten desktop yang menggabungkan **AI hybrid lokal dan cloud**, **basis data PostgreSQL yang persisten**, **interaksi suara real-time**, serta **keamanan Zero-Trust** agar setiap aksi berisiko tinggi wajib mendapat persetujuan pengguna."
 
 **Slide 3 (Arsitektur Sistem):**
-> "Secara arsitektur, titik masuk aplikasi ada di `JarvisApplication` yang mewarisi `Application` dari JavaFX. Seluruh subsistem—mulai dari database, AI core, memori, kontrol OS, suara, sampai keamanan—dikoordinasikan lewat satu kelas inti `JarvisCore` menggunakan pola **Facade dan Composition**. Dengan pemisahan modul ini, setiap komponen bisa diuji secara terpisah dan mudah dikembangkan. Selanjutnya, bagian basis data dan penerapan konsep inti PBO akan dijelaskan oleh [Nama Anggota 2]."
+> "Secara arsitektur, titik masuk aplikasi ada di `JarvisApplication` yang mewarisi `Application` dari JavaFX. Seluruh subsistem—mulai dari database, AI core, memori, kontrol OS, suara, sampai keamanan—dikoordinasikan lewat satu kelas inti `JarvisCore` menggunakan pola **Facade dan Composition**. Dengan pemisahan modul ini, setiap komponen bisa diuji secara terpisah dan mudah dikembangkan. Selanjutnya, bagian basis data dan penerapan konsep inti PBO akan dijelaskan oleh **Ridho Addin**."
 
 ---
 
-### Anggota 2 — ERD 19 Tabel, JDBC, Interface, & Abstract Class DAO (Slide 4–5 | ~3 Menit)
+### 2. Ridho Addin — ERD 19 Tabel, JDBC, Interface, & Abstract Class DAO (Slide 4–5 | ~3 Menit)
 
 **Slide 4 (ERD 19 Tabel):**
 > "Terima kasih. Untuk penyimpanan data persisten, kami merancang database PostgreSQL bernama `jarvis_assistant` dengan **19 entitas berelasi** dan 4 skrip migrasi (`V001` sampai `V004`).
@@ -53,11 +53,11 @@
 > 2. **Interface & Abstract Class**: Kami mendefinisikan interface `JarvisDao` dengan kontrak `tableName()` dan `countRows()`, lalu diimplementasikan oleh abstract class `BaseDao`.
 > 3. **Inheritance & Method Overriding**: Ketujuh kelas DAO—seperti `UserDao`, `ConversationDao`, `MemoryDao`, sampai `SecurityDao`—mewarisi `BaseDao` dan meng-override `tableName()`.
 > 4. **Query JOIN & Keamanan SQL**: Seluruh query memakai **`PreparedStatement`** dengan parameter `?` untuk mencegah SQL Injection, termasuk fitur pencarian percakapan di `ConversationDao.searchConversations()` yang memakai **`LEFT JOIN`** antara tabel `conversations` dan `messages`.
-> Selanjutnya untuk polimorfisme AI dan tool calling akan dijelaskan oleh [Nama Anggota 3]."
+> Selanjutnya untuk polimorfisme AI dan tool calling akan dijelaskan oleh **Abdul Basith Hilmy**."
 
 ---
 
-### Anggota 3 — Polimorfisme AI Core, Intent Router, & Tool Calling (Slide 6 | ~2,5 Menit)
+### 3. Abdul Basith Hilmy — Polimorfisme AI Core, Intent Router, & Tool Calling (Slide 6 | ~2,5 Menit)
 
 **Slide 6 (Polimorfisme `LLMProvider` & Alur Perintah):**
 *(Tunjukkan `LLMProvider.java`, `AIProviderRegistry.java`, atau `NaturalIntentRouter.java` jika diminta)*
@@ -68,11 +68,11 @@
 >
 > Di dalam `AIProviderRegistry.routeAndStream()`, kode cukup memanggil `primary.streamGenerate(...)` melalui variabel bertipe interface `LLMProvider`. Java secara dinamis memilih implementasi sesuai mode **LOCAL**, **CLOUD**, atau **HYBRID**, lengkap dengan fallback otomatis bila provider utama gagal.
 >
-> Sebelum memanggil LLM, input pengguna melewati `NaturalIntentRouter` terlebih dahulu. Perintah yang jelas—seperti buka aplikasi, kontrol musik Spotify, ambil screenshot atau rekam layar ke folder `~/Documents`, maupun kirim pesan WhatsApp—dieksekusi secara deterministik tanpa menunggu LLM. Sedangkan perintah majemuk atau pertanyaan bebas diteruskan ke LLM dengan `ToolCallingEngine` yang mendukung berbagai tool terdaftar seperti `open_application`, `open_url`, `send_whatsapp`, `capture_screen`, dan `record_screen`. Berikutnya, antarmuka dan sistem suara akan dijelaskan oleh [Nama Anggota 4]."
+> Sebelum memanggil LLM, input pengguna melewati `NaturalIntentRouter` terlebih dahulu. Perintah yang jelas—seperti buka aplikasi, kontrol musik Spotify, ambil screenshot atau rekam layar ke folder `~/Documents`, maupun kirim pesan WhatsApp—dieksekusi secara deterministik tanpa menunggu LLM. Sedangkan perintah majemuk atau pertanyaan bebas diteruskan ke LLM dengan `ToolCallingEngine` yang mendukung berbagai tool terdaftar seperti `open_application`, `open_url`, `send_whatsapp`, `capture_screen`, dan `record_screen`. Berikutnya, antarmuka dan sistem suara akan dijelaskan oleh **Muhammad Yusuf Fathurrahman**."
 
 ---
 
-### Anggota 4 — Antarmuka JavaFX (11 Layar) & Voice Intelligence (Slide 7–8 | ~2,5 Menit)
+### 4. Muhammad Yusuf Fathurrahman — Antarmuka JavaFX (11 Layar) & Voice Intelligence (Slide 7–8 | ~2,5 Menit)
 
 **Slide 7 (11 Layar JavaFX):**
 > "Terima kasih. Pada sisi antarmuka, kami membangun **11 layar operasional** menggunakan JavaFX 21—masing-masing mewarisi `BorderPane`—mulai dari Main AI Core dengan orbital visualizer (`AICoreVisualizer` yang mewarisi `Canvas`), Conversation Center, Memory Center, System Control, Automation, Computer Vision, AI Config, Voice Lab, Security Center, hingga Settings."
@@ -82,11 +82,11 @@
 > - **`SpeechToTextEngine`**: menggabungkan `GeminiSttEngine` (`gemini-3.5-flash-lite`) untuk ucapan dekat mikrofon agar akurat pada Bahasa Indonesia santai dan istilah teknis seperti HTML, API, dan SQL, dengan fallback otomatis ke `WhisperCppEngine` (`whisper.cpp` lokal) saat offline. Input mikrofon disaring dengan **VAD 50 ms + pre-roll 500 ms** agar konsonan awal tidak terpotong dan klik keyboard diabaikan.
 > - **`TextToSpeechEngine`**: memakai `GeminiLiveTTSEngine` berbasis WebSocket Native Audio 24 kHz (suara *Fenrir*) melalui Python sidecar non-blocking, dilengkapi cache lokal respon `"Ya?"` di bawah 50 milidetik.
 >
-> Dari sisi kenyamanan pengguna, pertanyaan dan perintah langsung bisa diucapkan tanpa harus selalu menyebut *'Halo Jarvis'*, tetap menyaring obrolan latar, dan pengguna bisa memotong jawaban JARVIS kapan saja secara instan dengan menekan tombol **`Space`** (interupsi + langsung bicara) atau **`Esc`** (berhenti tenang). Selanjutnya keamanan, pengujian, dan live demo akan dibawakan oleh [Nama Anggota 5]."
+> Dari sisi kenyamanan pengguna, pertanyaan dan perintah langsung bisa diucapkan tanpa harus selalu menyebut *'Halo Jarvis'*, tetap menyaring obrolan latar, dan pengguna bisa memotong jawaban JARVIS kapan saja secara instan dengan menekan tombol **`Space`** (interupsi + langsung bicara) atau **`Esc`** (berhenti tenang). Selanjutnya keamanan, pengujian, dan live demo akan dibawakan oleh **Mulki Fahrudien**."
 
 ---
 
-### Anggota 5 — Keamanan, Pengujian (111 Test), Live Demo, & Penutup (Slide 9–12 | ~4–5 Menit)
+### 5. Mulki Fahrudien — Keamanan, Pengujian (111 Test), Live Demo, & Penutup (Slide 9–12 | ~4–5 Menit)
 
 **Slide 9 (Keamanan Zero-Trust & Lintas Platform):**
 > "Terima kasih. Untuk dukungan lintas sistem operasi, kami menggunakan interface `OSAdapter` dengan implementasi `MacOSAdapter`, `WindowsAdapter`, dan `LinuxAdapter`.

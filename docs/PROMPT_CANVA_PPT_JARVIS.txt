@@ -14,7 +14,7 @@ SLIDE 1 — COVER
 - Info Tambahan:
   Laporan Presentasi Project Akhir Pemrograman Berorientasi Objek (PBO)
   Kelompok: [Isi Nama Kelompok] | Rombel: [Isi Rombel]
-  Anggota: [Nama 1], [Nama 2], [Nama 3], [Nama 4], [Nama 5]
+  Anggota: Ugroseno Dwi Prakastyo, Ridho Addin, Abdul Basith Hilmy, Muhammad Yusuf Fathurrahman, Mulki Fahrudien
   Dosen Pengampu: Nasrul, M.Kom.
   Teknik Informatika — STT Terpadu Nurul Fikri (2026)
 - Visual: [TEMPEL: Logo STT-NF]
