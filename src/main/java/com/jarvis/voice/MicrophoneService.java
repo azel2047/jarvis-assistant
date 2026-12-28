@@ -57,6 +57,7 @@ public class MicrophoneService implements AutoCloseable {
     private final AtomicBoolean stopCaptureSignal = new AtomicBoolean(false);
     private final AtomicBoolean disconnectedState = new AtomicBoolean(false);
     private final AtomicReference<Double> currentRmsLevel = new AtomicReference<>(0.0);
+    private volatile double ambientNoiseRms = 0.018;
     private volatile String deviceStatusMessage = "Ready";
 
     private ScheduledExecutorService watchdogExecutor;
@@ -160,11 +161,17 @@ public class MicrophoneService implements AutoCloseable {
             disconnectedState.set(false);
             deviceStatusMessage = "Active (" + selectedDeviceName + ")";
 
+            java.util.ArrayDeque<byte[]> preRoll = new java.util.ArrayDeque<>(10); // 500ms pre-roll so initial consonants ("H" in HTML) never clip
             ByteArrayOutputStream pcmOut = new ByteArrayOutputStream();
-            byte[] buffer = new byte[3200]; // 100ms chunks at 16kHz 16-bit mono
-            long deadline = System.currentTimeMillis() + (Math.max(2, maxDurationSeconds) * 1000L);
+            byte[] buffer = new byte[1600]; // 50ms chunks at 16kHz 16-bit LE mono
+            long startMs = System.currentTimeMillis();
+            long deadline = startMs + (Math.max(2, maxDurationSeconds) * 1000L);
+            long noSpeechTimeoutMs = Math.min(deadline, startMs + 4500L);
+            double speechStartThreshold = Math.max(0.025, Math.min(0.075, ambientNoiseRms * 1.85));
             double peakRms = 0.0;
             int trailingSilentChunks = 0;
+            int voicedFrames = 0;
+            int clippedSamples = 0;
             boolean speechDetected = false;
 
             while (System.currentTimeMillis() < deadline && !stopCaptureSignal.get() && !muted.get() && !paused.get()) {
@@ -172,22 +179,63 @@ public class MicrophoneService implements AutoCloseable {
                 if (read <= 0) {
                     continue;
                 }
-                pcmOut.write(buffer, 0, read);
                 double rms = computePcm16Rms(buffer, read);
+                clippedSamples += countClippedPcm16Samples(buffer, read);
                 currentRmsLevel.set(rms);
                 peakRms = Math.max(peakRms, rms);
                 if (liveRmsListener != null) {
                     liveRmsListener.accept(rms);
                 }
 
-                if (rms >= 0.018) {
-                    speechDetected = true;
-                    trailingSilentChunks = 0;
-                } else if (speechDetected) {
-                    trailingSilentChunks++;
-                    if (trailingSilentChunks >= 13) {
-                        break;
+                if (!speechDetected) {
+                    byte[] copy = new byte[read];
+                    System.arraycopy(buffer, 0, copy, 0, read);
+                    if (preRoll.size() >= 10) {
+                        preRoll.removeFirst();
                     }
+                    preRoll.addLast(copy);
+
+                    if (rms >= speechStartThreshold) {
+                        speechDetected = true;
+                        voicedFrames = 1;
+                        pcmOut.write( new byte[3200], 0, 3200 ); // 100ms clean zero lead-in pad for Whisper decoder
+                        for (byte[] chunk : preRoll) {
+                            pcmOut.write(chunk, 0, chunk.length);
+                        }
+                        preRoll.clear();
+                    } else {
+                        ambientNoiseRms = Math.max(0.010, Math.min(0.055, (ambientNoiseRms * 0.94) + (rms * 0.06)));
+                        speechStartThreshold = Math.max(0.025, Math.min(0.075, ambientNoiseRms * 1.85));
+                        if (System.currentTimeMillis() >= noSpeechTimeoutMs) {
+                            break;
+                        }
+                    }
+                } else {
+                    pcmOut.write(buffer, 0, read);
+                    double silenceThreshold = Math.max(0.019, Math.min(peakRms * 0.48, speechStartThreshold * 0.85));
+                    if (rms >= silenceThreshold) {
+                        voicedFrames++;
+                        trailingSilentChunks = 0;
+                    } else {
+                        trailingSilentChunks++;
+                        if (trailingSilentChunks >= 16) { // 800ms tail hangover so final consonants ("L" in HTML/SQL) stay intact
+                            break;
+                        }
+                    }
+                }
+            }
+
+            long durationMs = pcmOut.size() / 32L;
+            log.info("[AUDIO-DIAG] mode=utterance speech={} durationMs={} voicedFrames={} peakRms={} ambientRms={} clippedSamples={}",
+                    speechDetected, durationMs, voicedFrames,
+                    String.format("%.4f", peakRms), String.format("%.4f", ambientNoiseRms), clippedSamples);
+
+            if (maxDurationSeconds > 3 && (!speechDetected || voicedFrames < 4 || pcmOut.size() < 11200)) {
+                return new CaptureSessionResult(false, null, peakRms, "No sustained speech detected.");
+            }
+            if (pcmOut.size() == 0) {
+                for (byte[] chunk : preRoll) {
+                    pcmOut.write(chunk, 0, chunk.length);
                 }
             }
 
@@ -255,14 +303,16 @@ public class MicrophoneService implements AutoCloseable {
             disconnectedState.set(false);
             deviceStatusMessage = "Wake-Word Guard (" + selectedDeviceName + ")";
 
-            java.util.ArrayDeque<byte[]> preRoll = new java.util.ArrayDeque<>(4);
+            java.util.ArrayDeque<byte[]> preRoll = new java.util.ArrayDeque<>(10); // 500ms pre-roll at 50ms chunks
             ByteArrayOutputStream pcmOut = new ByteArrayOutputStream();
-            byte[] buffer = new byte[3200]; // 100ms chunks at 16kHz 16-bit mono
-            double threshold = Math.max(0.012, speechRmsThreshold);
+            byte[] buffer = new byte[1600]; // 50ms chunks at 16kHz 16-bit LE mono
+            double threshold = Math.max(0.016, speechRmsThreshold);
             double peakRms = 0.0;
             boolean speechDetected = false;
             long speechDeadline = Long.MAX_VALUE;
             int trailingSilentChunks = 0;
+            int voicedFrames = 0;
+            int clippedSamples = 0;
 
             while (keepRunning.getAsBoolean() && !stopCaptureSignal.get() && !muted.get() && !paused.get()) {
                 int read = line.read(buffer, 0, buffer.length);
@@ -272,18 +322,22 @@ public class MicrophoneService implements AutoCloseable {
                 double rms = computePcm16Rms(buffer, read);
                 currentRmsLevel.set(rms);
 
+                double effectiveThreshold = Math.max(threshold, Math.min(0.080, ambientNoiseRms * 1.90));
                 if (!speechDetected) {
                     byte[] copy = new byte[read];
                     System.arraycopy(buffer, 0, copy, 0, read);
-                    if (preRoll.size() >= 4) {
+                    if (preRoll.size() >= 10) {
                         preRoll.removeFirst();
                     }
                     preRoll.addLast(copy);
 
-                    if (rms >= threshold) {
+                    if (rms >= effectiveThreshold) {
                         speechDetected = true;
+                        voicedFrames = 1;
+                        clippedSamples += countClippedPcm16Samples(buffer, read);
                         activelyCapturing.set(true);
                         speechDeadline = System.currentTimeMillis() + (Math.max(3, maxUtteranceSeconds) * 1000L);
+                        pcmOut.write(new byte[3200], 0, 3200); // 100ms clean lead-in silence pad
                         for (byte[] chunk : preRoll) {
                             pcmOut.write(chunk, 0, chunk.length);
                         }
@@ -292,18 +346,23 @@ public class MicrophoneService implements AutoCloseable {
                         if (liveRmsListener != null) {
                             liveRmsListener.accept(rms);
                         }
+                    } else {
+                        ambientNoiseRms = Math.max(0.010, Math.min(0.055, (ambientNoiseRms * 0.95) + (rms * 0.05)));
                     }
                 } else {
                     pcmOut.write(buffer, 0, read);
+                    clippedSamples += countClippedPcm16Samples(buffer, read);
                     peakRms = Math.max(peakRms, rms);
                     if (liveRmsListener != null) {
                         liveRmsListener.accept(rms);
                     }
-                    if (rms >= threshold * 0.75) {
+                    double silenceThreshold = Math.max(threshold * 0.80, Math.min(peakRms * 0.48, effectiveThreshold * 0.85));
+                    if (rms >= silenceThreshold) {
+                        voicedFrames++;
                         trailingSilentChunks = 0;
                     } else {
                         trailingSilentChunks++;
-                        if (trailingSilentChunks >= 11) {
+                        if (trailingSilentChunks >= 16) { // 800ms tail hangover
                             break;
                         }
                     }
@@ -313,8 +372,15 @@ public class MicrophoneService implements AutoCloseable {
                 }
             }
 
-            if (!speechDetected || pcmOut.size() < 6400) {
-                return new CaptureSessionResult(false, null, peakRms, "No speech detected.");
+            if (speechDetected) {
+                log.info("[AUDIO-DIAG] mode=wake-guard durationMs={} voicedFrames={} peakRms={} ambientRms={} clippedSamples={}",
+                        pcmOut.size() / 32L, voicedFrames,
+                        String.format("%.4f", peakRms), String.format("%.4f", ambientNoiseRms), clippedSamples);
+            }
+
+            // Require >= 5 voiced 50ms frames (250ms sustained voice) so keyboard clicks/bumps never reach Whisper
+            if (!speechDetected || voicedFrames < 5 || pcmOut.size() < 14400) {
+                return new CaptureSessionResult(false, null, peakRms, "Transient noise rejected by VAD.");
             }
 
             byte[] pcmBytes = pcmOut.toByteArray();
@@ -356,19 +422,34 @@ public class MicrophoneService implements AutoCloseable {
      * Monitors microphone energy briefly while TTS is speaking so user speech triggers immediate barge-in interruption.
      */
     public boolean pollBargeInSpeechDetected(double rmsThreshold) {
+        return pollSustainedSpeech(rmsThreshold, 1, () -> true);
+    }
+
+    /**
+     * Polls up to ~250ms (5 x 50ms frames) and returns true only when sustained near-field speech exceeds
+     * rmsThreshold for at least requiredFrames frames, rejecting single-frame clicks or brief speaker peaks.
+     */
+    public boolean pollSustainedSpeech(double rmsThreshold, int requiredFrames, java.util.function.BooleanSupplier keepPolling) {
         if (muted.get() || paused.get() || activelyCapturing.get() || !isHardwareMicrophoneAvailable()) {
             return false;
         }
+        int needed = Math.max(1, Math.min(5, requiredFrames));
+        double gate = Math.max(0.035, rmsThreshold);
         TargetDataLine line = null;
         try {
             line = openTargetLine();
             line.open(PCM_16KHZ_MONO);
             line.start();
-            byte[] buf = new byte[1600]; // 50ms sample
-            int read = line.read(buf, 0, buf.length);
-            if (read > 0) {
-                double rms = computePcm16Rms(buf, read);
-                return rms >= Math.max(0.03, rmsThreshold);
+            byte[] buf = new byte[1600]; // 50ms frame
+            int hits = 0;
+            for (int i = 0; i < 5 && keepPolling.getAsBoolean() && !muted.get() && !paused.get(); i++) {
+                int read = line.read(buf, 0, buf.length);
+                if (read > 0 && computePcm16Rms(buf, read) >= gate) {
+                    hits++;
+                    if (hits >= needed) {
+                        return true;
+                    }
+                }
             }
             return false;
         } catch (Exception ignored) {
@@ -421,6 +502,18 @@ public class MicrophoneService implements AutoCloseable {
             return "Enable desktop app microphone access in Windows Settings -> Privacy & Security -> Microphone.";
         }
         return "Verify an input source is connected and unmuted in PulseAudio/PipeWire/ALSA (`pactl list sources short`).";
+    }
+
+    public static int countClippedPcm16Samples(byte[] buffer, int length) {
+        int samples = length / 2;
+        int clipped = 0;
+        for (int i = 0; i < samples * 2; i += 2) {
+            short sample = (short) ((buffer[i + 1] << 8) | (buffer[i] & 0xFF));
+            if (sample >= 32700 || sample <= -32700) {
+                clipped++;
+            }
+        }
+        return clipped;
     }
 
     public static double computePcm16Rms(byte[] buffer, int length) {

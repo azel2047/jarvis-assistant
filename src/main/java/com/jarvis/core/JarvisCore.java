@@ -75,6 +75,7 @@ import com.jarvis.security.SecretManager;
 import com.jarvis.security.ToolPermissionRegistry;
 import com.jarvis.service.ConversationService;
 import com.jarvis.util.JsonUtil;
+import com.jarvis.voice.GeminiLiveTTSEngine;
 import com.jarvis.voice.LinuxTTSEngine;
 import com.jarvis.voice.MacOSTTSEngine;
 import com.jarvis.voice.MicrophoneService;
@@ -311,6 +312,13 @@ public class JarvisCore implements AutoCloseable {
 
         // 9. Voice Intelligence Engine
         VoiceSidecarClient sidecar = new VoiceSidecarClient(Path.of(config.getString("jarvis.voice.sidecarScript", "voice-engine/jarvis_voice_daemon.py")));
+        sidecar.setExtraEnvironmentSupplier(() -> {
+            java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+            secretManager.resolveSecret(GeminiLiveTTSEngine.SECRET_KEY_NAME)
+                    .filter(s -> !s.isBlank())
+                    .ifPresent(k -> env.put(GeminiLiveTTSEngine.SECRET_KEY_NAME, k));
+            return env;
+        });
         MicrophoneService mic = new MicrophoneService();
         OpenWakeWordSidecarDetector wakeWord = new OpenWakeWordSidecarDetector(sidecar);
         wakeWord.setWakePhrase(config.getString("jarvis.voice.wakePhrase", "Hey JARVIS"));
@@ -323,6 +331,14 @@ public class JarvisCore implements AutoCloseable {
         );
 
         TTSRegistry tts = new TTSRegistry();
+        tts.register(new GeminiLiveTTSEngine(
+                sidecar,
+                secretManager,
+                config.getString("jarvis.voice.gemini.model", GeminiLiveTTSEngine.DEFAULT_MODEL),
+                config.getString("jarvis.voice.gemini.voice", GeminiLiveTTSEngine.DEFAULT_VOICE),
+                config.getString("jarvis.voice.gemini.systemInstruction", GeminiLiveTTSEngine.DEFAULT_SYSTEM_INSTRUCTION),
+                config.getInt("jarvis.voice.gemini.timeoutSeconds", 20)
+        ));
         tts.register(new PiperTTSEngine(
                 config.getString("jarvis.voice.piperBinary", "piper"),
                 Path.of(config.getString("jarvis.voice.piperModelPath", System.getProperty("user.home") + "/.jarvis/models/en_US-lessac-medium.onnx"))
@@ -330,16 +346,41 @@ public class JarvisCore implements AutoCloseable {
         tts.register(new LinuxTTSEngine());
         tts.register(new MacOSTTSEngine());
         tts.register(new WindowsTTSEngine());
-        tts.setPreferredEngineId(config.getString("jarvis.voice.ttsEngine", "auto"));
+        tts.setPreferredEngineId(config.getString("jarvis.voice.ttsEngine", GeminiLiveTTSEngine.ENGINE_ID));
+        tts.setVoice(config.getString("jarvis.voice.ttsVoice", GeminiLiveTTSEngine.DEFAULT_VOICE));
         tts.setSpeed(config.getDouble("jarvis.voice.ttsSpeed", 1.0));
         tts.setVolume(config.getDouble("jarvis.voice.ttsVolume", 0.85));
 
         this.voiceEngine = new VoiceEngineService(mic, wakeWord, whisper, tts, sidecar);
+        var geminiStt = new com.jarvis.voice.GeminiSttEngine(
+                sidecar,
+                secretManager,
+                config.getBoolean("jarvis.voice.cloudStt.enabled", true),
+                config.getString("jarvis.voice.gemini.sttModel", com.jarvis.voice.GeminiSttEngine.DEFAULT_MODEL),
+                config.getInt("jarvis.voice.gemini.sttTimeoutSeconds", 12)
+        );
+        geminiStt.setHintTerms(config.getString("jarvis.voice.sttHintTerms", ""));
+        this.voiceEngine.setCloudSttEngine(geminiStt);
         this.voiceEngine.setRecognitionLanguage(config.getString("jarvis.voice.language", "auto"));
         this.voiceEngine.setMaxRecordSeconds(config.getInt("jarvis.voice.maxRecordSeconds", 10));
         this.voiceEngine.setRetainAudio(config.getBoolean("jarvis.voice.retainAudio", false));
         this.voiceEngine.addStateListener(this::syncAssistantStateFromVoice);
-        this.voiceEngine.setRecognizedUtteranceHandler(utterance -> processUserMessage(utterance, true, null));
+        this.voiceEngine.setBargeInCancelHandler(this::cancelActiveTask);
+        this.voiceEngine.setRecognizedUtteranceHandler(utterance -> {
+            if (isTaskRunning()) {
+                cancelActiveTask();
+                long waitDeadline = System.currentTimeMillis() + 600L;
+                while (isTaskRunning() && System.currentTimeMillis() < waitDeadline) {
+                    try {
+                        Thread.sleep(25);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+            processUserMessage(utterance, true, null);
+        });
 
         // 10. Natural Intent Router & Tool Registrations
         this.naturalIntentRouter = new NaturalIntentRouter(
@@ -348,12 +389,16 @@ public class JarvisCore implements AutoCloseable {
         );
         registerCoreTools();
 
-        // Ensure an initial conversation exists
+        // Start a clean session on boot when the previous top conversation already accumulated old turns
         List<Conversation> existing = conversationService.listConversations(activeUserId);
-        this.activeConversation = existing.isEmpty()
-                ? conversationService.startNewConversation(activeUserId, "Operational Session", aiRegistry.currentMode(),
-                        ollamaProvider.displayName(), ollamaProvider.currentModel())
-                : existing.get(0);
+        if (existing.isEmpty() || !conversationService.getMessages(existing.get(0).id()).isEmpty()) {
+            this.activeConversation = conversationService.startNewConversation(
+                    activeUserId, "Operational Session", aiRegistry.currentMode(),
+                    ollamaProvider.displayName(), ollamaProvider.currentModel()
+            );
+        } else {
+            this.activeConversation = existing.get(0);
+        }
 
         auditLogService.record("CORE", "BOOTSTRAP_COMPLETE", RiskLevel.LOW, "SUCCESS",
                 "J.A.R.V.I.S initialized on " + System.getProperty("os.name"), "SYSTEM");
@@ -401,6 +446,18 @@ public class JarvisCore implements AutoCloseable {
         // Barge-in: stop speaking if a new instruction arrives while JARVIS is speaking
         if (voiceEngine.tts().isSpeaking()) {
             voiceEngine.interruptSpeaking();
+        }
+
+        String normalizedCmd = userText.trim().replaceAll("[.!?]+$", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (java.util.Set.of("reset sesi", "mulai sesi baru", "sesi baru", "hapus konteks", "bersihkan konteks", "clear context", "new session")
+                .contains(normalizedCmd)) {
+            Conversation fresh = resetActiveConversation();
+            String msg = "Sesi percakapan baru dimulai. Konteks lama sudah dibersihkan.";
+            if (streamTokenListener != null) {
+                streamTokenListener.accept(msg);
+            }
+            finishWithOptionalSpeech(msg, speakReply, false);
+            return new AssistantTurnResult(fresh.id(), msg, "JARVIS-Direct", "session-reset", List.of("reset_session"), false);
         }
 
         Conversation conv = ensureActiveConversation();
@@ -573,6 +630,31 @@ public class JarvisCore implements AutoCloseable {
                 }
         ));
 
+        // Authorization happens inside openUrl() ("open_application", LOW risk)
+        toolCallingEngine.registerTool(new ToolDefinition(
+                "open_url", null,
+                "Open a website URL in the browser",
+                "{\"url\": \"https://www.youtube.com\"}",
+                args -> {
+                    String url = String.valueOf(args.getOrDefault("url", ""));
+                    var res = systemControl.launcher().openUrl(url, null, "AI_TOOL");
+                    return new ToolExecutionResult(res.success(), "open_url", res.success() ? "SUCCESS" : "FAILED", res.summary());
+                }
+        ));
+
+        // Authorization happens inside sendWhatsAppMessage() ("send_whatsapp", HIGH risk mandatory operator approval)
+        toolCallingEngine.registerTool(new ToolDefinition(
+                "send_whatsapp", null,
+                "Send a WhatsApp message to a contact name or phone number via WhatsApp Desktop (requires operator confirmation)",
+                "{\"recipient\": \"Gilang\", \"message\": \"Halo bro, lagi di mana?\"}",
+                args -> {
+                    String recipient = String.valueOf(args.getOrDefault("recipient", ""));
+                    String message = String.valueOf(args.getOrDefault("message", ""));
+                    var res = systemControl.launcher().sendWhatsAppMessage(recipient, message, "AI_TOOL");
+                    return new ToolExecutionResult(res.success(), "send_whatsapp", res.success() ? "SUCCESS" : "FAILED", res.summary());
+                }
+        ));
+
         toolCallingEngine.registerTool(new ToolDefinition(
                 "set_volume", "set_volume",
                 "Set system speaker volume percentage (0-100)",
@@ -652,6 +734,39 @@ public class JarvisCore implements AutoCloseable {
                     var saved = memoryService.saveMemory(activeUserId, cat, key, content, 7, "AI_TOOL");
                     return saved.map(m -> new ToolExecutionResult(true, "memory_store", "SUCCESS", "Saved memory #" + m.id()))
                             .orElseGet(() -> new ToolExecutionResult(false, "memory_store", "FAILED", "Memory disabled or rejected sensitive content"));
+                }
+        ));
+
+        toolCallingEngine.registerTool(new ToolDefinition(
+                "capture_screen", null,
+                "Take a screenshot and save it to the Documents folder",
+                "{}",
+                args -> {
+                    var cap = screenCaptureService.captureFullScreen(true, "AI_TOOL");
+                    String msg = cap.success()
+                            ? "Screenshot disimpan di " + cap.imagePath()
+                            : "Screenshot gagal: " + cap.message();
+                    return new ToolExecutionResult(cap.success(), "capture_screen", cap.success() ? "SUCCESS" : "FAILED", msg);
+                }
+        ));
+
+        toolCallingEngine.registerTool(new ToolDefinition(
+                "record_screen", null,
+                "Start or stop screen recording saved to the Documents folder",
+                "{\"action\": \"start\", \"durationSeconds\": 0}",
+                args -> {
+                    String action = String.valueOf(args.getOrDefault("action", "start")).trim().toLowerCase(java.util.Locale.ROOT);
+                    if ("stop".equals(action)) {
+                        var res = screenCaptureService.stopScreenRecording();
+                        return new ToolExecutionResult(res.success(), "record_screen", res.success() ? "SUCCESS" : "FAILED", res.message());
+                    }
+                    int dur = 0;
+                    try {
+                        dur = Integer.parseInt(String.valueOf(args.getOrDefault("durationSeconds", "0")));
+                    } catch (NumberFormatException ignored) {
+                    }
+                    var res = screenCaptureService.startScreenRecording(dur, "AI_TOOL");
+                    return new ToolExecutionResult(res.success(), "record_screen", res.success() ? "SUCCESS" : "FAILED", res.message());
                 }
         ));
 
@@ -797,6 +912,14 @@ public class JarvisCore implements AutoCloseable {
         }
     }
 
+    public Conversation resetActiveConversation() {
+        this.activeConversation = conversationService.startNewConversation(
+                activeUserId, "Operational Session", aiRegistry.currentMode(),
+                ollamaProvider.displayName(), ollamaProvider.currentModel()
+        );
+        return this.activeConversation;
+    }
+
     public Conversation ensureActiveConversation() {
         if (activeConversation == null) {
             activeConversation = conversationService.startNewConversation(
@@ -875,6 +998,9 @@ public class JarvisCore implements AutoCloseable {
     @Override
     public void close() {
         cancelActiveTask();
+        if (screenCaptureService.isRecordingInProgress()) {
+            screenCaptureService.stopScreenRecording();
+        }
         desktopSession.stop();
         voiceEngine.close();
         automationEngine.close();

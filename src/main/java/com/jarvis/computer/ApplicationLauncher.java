@@ -23,14 +23,30 @@ import java.util.Optional;
  */
 public class ApplicationLauncher {
 
-    private static final Map<String, List<String>> PLATFORM_COMMON_BINARIES = Map.of(
-            "google chrome", List.of("google-chrome", "chromium-browser", "chromium", "Google Chrome"),
-            "chrome", List.of("google-chrome", "chromium", "Google Chrome"),
-            "firefox", List.of("firefox", "Firefox"),
-            "intellij", List.of("idea", "intellij-idea-ultimate", "intellij-idea-community", "IntelliJ IDEA"),
-            "intellij idea", List.of("idea", "intellij-idea-ultimate", "IntelliJ IDEA"),
-            "vscode", List.of("code", "Visual Studio Code"),
-            "terminal", List.of("x-terminal-emulator", "gnome-terminal", "konsole", "Terminal", "wt.exe")
+    private static final Map<String, List<String>> PLATFORM_COMMON_BINARIES = Map.ofEntries(
+            Map.entry("google chrome", List.of("google-chrome", "chromium-browser", "chromium", "Google Chrome")),
+            Map.entry("chrome", List.of("google-chrome", "chromium", "Google Chrome")),
+            Map.entry("krom", List.of("google-chrome", "chromium", "Google Chrome")),
+            Map.entry("krome", List.of("google-chrome", "chromium", "Google Chrome")),
+            Map.entry("google krom", List.of("google-chrome", "chromium", "Google Chrome")),
+            Map.entry("firefox", List.of("firefox", "Firefox")),
+            Map.entry("safari", List.of("Safari")),
+            Map.entry("spotify", List.of("spotify", "Spotify")),
+            Map.entry("spotifai", List.of("spotify", "Spotify")),
+            Map.entry("spotifi", List.of("spotify", "Spotify")),
+            Map.entry("whatsapp", List.of("WhatsApp")),
+            Map.entry("wa", List.of("WhatsApp")),
+            Map.entry("wasap", List.of("WhatsApp")),
+            Map.entry("watsap", List.of("WhatsApp")),
+            Map.entry("discord", List.of("discord", "Discord")),
+            Map.entry("diskord", List.of("discord", "Discord")),
+            Map.entry("intellij", List.of("idea", "intellij-idea-ultimate", "intellij-idea-community", "IntelliJ IDEA")),
+            Map.entry("intellij idea", List.of("idea", "intellij-idea-ultimate", "IntelliJ IDEA")),
+            Map.entry("vscode", List.of("code", "Visual Studio Code")),
+            Map.entry("vs code", List.of("code", "Visual Studio Code")),
+            Map.entry("vskod", List.of("code", "Visual Studio Code")),
+            Map.entry("visual studio code", List.of("code", "Visual Studio Code")),
+            Map.entry("terminal", List.of("x-terminal-emulator", "gnome-terminal", "konsole", "Terminal", "wt.exe"))
     );
 
     private final OSAdapterRegistry adapterRegistry;
@@ -74,8 +90,9 @@ public class ApplicationLauncher {
         }
 
         // 2. Try platform-known binary candidates
-        String key = requestedName.trim().toLowerCase(Locale.ROOT);
-        List<String> candidates = PLATFORM_COMMON_BINARIES.getOrDefault(key, List.of(requestedName.trim()));
+        String cleanedName = requestedName.trim().replaceAll("[.!?]+$", "").trim();
+        String key = cleanedName.toLowerCase(Locale.ROOT);
+        List<String> candidates = PLATFORM_COMMON_BINARIES.getOrDefault(key, List.of(cleanedName));
         CommandOutcome lastOutcome = null;
         for (String candidate : candidates) {
             lastOutcome = adapterRegistry.current().openApplication(candidate, List.of());

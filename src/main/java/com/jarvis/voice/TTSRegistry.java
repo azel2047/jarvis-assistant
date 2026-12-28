@@ -24,52 +24,77 @@ public class TTSRegistry {
     }
 
     public TextToSpeechEngine selectActiveEngine() {
+        List<TextToSpeechEngine> candidates = selectCandidateEngines();
+        return candidates.isEmpty() ? null : candidates.get(0);
+    }
+
+    private List<TextToSpeechEngine> selectCandidateEngines() {
         if (preferredEngineId != null && !"auto".equalsIgnoreCase(preferredEngineId)) {
             TextToSpeechEngine explicit = engines.get(preferredEngineId);
-            if (explicit != null && explicit.isAvailable()) {
-                return explicit;
-            }
+            return (explicit != null && explicit.isAvailable()) ? List.of(explicit) : List.of();
         }
-        // Prefer neural Piper if installed with ONNX model, else OS native adapter
-        TextToSpeechEngine piper = engines.get("piper");
-        if (piper != null && piper.isAvailable()) {
-            return piper;
+        List<TextToSpeechEngine> ordered = new ArrayList<>();
+        // In "auto" mode only: prefer Gemini Live Native Audio, then local Piper, then OS native
+        for (String id : List.of(GeminiLiveTTSEngine.ENGINE_ID, "piper")) {
+            TextToSpeechEngine e = engines.get(id);
+            if (e != null && e.isAvailable() && !ordered.contains(e)) {
+                ordered.add(e);
+            }
         }
         for (TextToSpeechEngine engine : engines.values()) {
-            if (engine.isAvailable()) {
-                return engine;
+            if (engine.isAvailable() && !ordered.contains(engine)) {
+                ordered.add(engine);
             }
         }
-        return null;
+        return ordered;
     }
 
     public boolean speakStreamingSentences(String fullText, Runnable onChunkStarted) {
         if (fullText == null || fullText.isBlank()) {
             return false;
         }
-        TextToSpeechEngine engine = selectActiveEngine();
-        if (engine == null) {
+        List<TextToSpeechEngine> candidates = selectCandidateEngines();
+        if (candidates.isEmpty()) {
             return false;
         }
         interrupted.set(false);
-        this.currentlySpeakingEngine = engine;
-        String[] sentences = fullText.split("(?<=[.!?])\\s+");
-        boolean anySpoken = false;
-        try {
-            for (String sentence : sentences) {
-                if (interrupted.get() || sentence.isBlank()) {
-                    break;
-                }
-                if (onChunkStarted != null) {
-                    onChunkStarted.run();
-                }
-                boolean ok = engine.speakChunk(sentence.trim(), voice, speed, volume);
-                anySpoken = anySpoken || ok;
+        for (TextToSpeechEngine engine : candidates) {
+            if (interrupted.get()) {
+                return false;
             }
-            return anySpoken;
-        } finally {
-            this.currentlySpeakingEngine = null;
+            this.currentlySpeakingEngine = engine;
+            try {
+                boolean ok;
+                if (GeminiLiveTTSEngine.ENGINE_ID.equals(engine.engineId())) {
+                    if (onChunkStarted != null) {
+                        onChunkStarted.run();
+                    }
+                    ok = engine.speakChunk(fullText.trim(), voice, speed, volume);
+                } else {
+                    String[] sentences = fullText.split("(?<=[.!?])\\s+");
+                    boolean anySpoken = false;
+                    for (String sentence : sentences) {
+                        if (interrupted.get() || sentence.isBlank()) {
+                            break;
+                        }
+                        if (onChunkStarted != null) {
+                            onChunkStarted.run();
+                        }
+                        boolean chunkOk = engine.speakChunk(sentence.trim(), voice, speed, volume);
+                        anySpoken = anySpoken || chunkOk;
+                    }
+                    ok = anySpoken;
+                }
+                if (ok || interrupted.get()) {
+                    return ok;
+                }
+                // Ensure failed engine is completely stopped before attempting fallback engine
+                engine.stopSpeaking();
+            } finally {
+                this.currentlySpeakingEngine = null;
+            }
         }
+        return false;
     }
 
     public void stopAllSpeaking() {

@@ -61,7 +61,7 @@ public class SecretManager {
     }
 
     public SecretManager(Path vaultPath) {
-        this(vaultPath, NativeCredentialBackend.forCurrentOS());
+        this(vaultPath, null);
     }
 
     public SecretManager(Path vaultPath, NativeCredentialBackend nativeBackend) {

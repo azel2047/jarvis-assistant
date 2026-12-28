@@ -17,15 +17,26 @@ sys.path.insert(0, SCRIPT_DIR)
 from wakeword.detector import OpenWakeWordRunner  # noqa: E402
 from speech.whisper_stt import transcribe_with_whisper_cpp  # noqa: E402
 from tts.piper_tts import synthesize_piper  # noqa: E402
+from tts.gemini_live_tts import GeminiLiveTTSBridge  # noqa: E402
+from speech.gemini_stt import transcribe_with_gemini  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+
+_stt_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="jarvis-gemini-stt")
+
+
+_emit_lock = threading.Lock()
 
 
 def emit(payload: dict) -> None:
-    sys.stdout.write(json.dumps(payload) + "\n")
-    sys.stdout.flush()
+    line = json.dumps(payload) + "\n"
+    with _emit_lock:
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 def main() -> None:
     detector = OpenWakeWordRunner()
+    gemini_tts = GeminiLiveTTSBridge()
     wake_thread: threading.Thread | None = None
 
     for raw_line in sys.stdin:
@@ -43,7 +54,15 @@ def main() -> None:
 
         if action == "health":
             oww_ok, oww_msg = detector.is_available()
-            emit({"id": req_id, "ok": True, "openWakeWord": oww_ok, "message": oww_msg})
+            gem_ok, gem_msg = gemini_tts.is_available()
+            emit({
+                "id": req_id,
+                "ok": True,
+                "openWakeWord": oww_ok,
+                "message": oww_msg,
+                "geminiLive": gem_ok,
+                "geminiLiveMessage": gem_msg,
+            })
 
         elif action == "score_frame":
             try:
@@ -95,8 +114,41 @@ def main() -> None:
             )
             emit({"id": req_id, "ok": result.get("success", False), **result})
 
+        elif action == "gemini_transcribe":
+            def _run_gemini_stt(rid=req_id, r=req) -> None:
+                result = transcribe_with_gemini(
+                    wav_path=r.get("wav_path", ""),
+                    model=r.get("model", ""),
+                    language=r.get("language", "id"),
+                    timeout_seconds=float(r.get("timeout_seconds", 12.0)),
+                    hint_terms=str(r.get("hint_terms", "")),
+                )
+                emit({"id": rid, "ok": result.get("success", False), **result})
+
+            _stt_pool.submit(_run_gemini_stt)
+
+        elif action == "gemini_tts_speak":
+            def _on_gemini_done(res: dict, rid=req_id) -> None:
+                emit({"id": rid, "ok": res.get("success", False), **res})
+
+            gemini_tts.speak_async(
+                text=req.get("text", ""),
+                model=req.get("model", ""),
+                voice=req.get("voice", ""),
+                system_instruction=req.get("system_instruction", ""),
+                volume=float(req.get("volume", 0.85)),
+                timeout_seconds=float(req.get("timeout_seconds", 20.0)),
+                api_key=req.get("api_key"),
+                on_done=_on_gemini_done,
+            )
+
+        elif action == "gemini_tts_stop":
+            gemini_tts.stop()
+            emit({"id": req_id, "ok": True, "status": "stopped"})
+
         elif action == "shutdown":
             detector.stop()
+            gemini_tts.shutdown()
             emit({"id": req_id, "ok": True, "status": "bye"})
             break
 

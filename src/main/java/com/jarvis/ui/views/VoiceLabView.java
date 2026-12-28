@@ -167,11 +167,21 @@ public class VoiceLabView extends BorderPane {
     }
 
     private void refreshVoicesForSelectedEngine() {
-        TextToSpeechEngine active = core.voice().tts().selectActiveEngine();
+        String selectedId = ttsEngineBox != null ? ttsEngineBox.getValue() : "auto";
+        TextToSpeechEngine target = null;
+        if (selectedId != null && !"auto".equalsIgnoreCase(selectedId)) {
+            target = core.voice().tts().listEngines().stream()
+                    .filter(e -> selectedId.equalsIgnoreCase(e.engineId()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (target == null) {
+            target = core.voice().tts().selectActiveEngine();
+        }
         ttsVoiceBox.getItems().clear();
         ttsVoiceBox.getItems().add("default");
-        if (active != null) {
-            ttsVoiceBox.getItems().addAll(active.listVoices());
+        if (target != null) {
+            ttsVoiceBox.getItems().addAll(target.listVoices());
         }
         ttsVoiceBox.setValue(core.voice().tts().voice());
     }
@@ -236,11 +246,24 @@ public class VoiceLabView extends BorderPane {
                 ttsVolumeSlider.getValue(),
                 retainAudioCheck.isSelected()
         );
+        String selectedVoice = ttsVoiceBox.getValue() == null ? "default" : ttsVoiceBox.getValue();
+        core.config().setProperty("jarvis.voice.wakePhrase", wakePhraseField.getText().trim());
+        core.config().setProperty("jarvis.voice.wakeSensitivity", String.valueOf(wakeSensitivitySlider.getValue()));
+        core.config().setProperty("jarvis.voice.alwaysListening", String.valueOf(alwaysListeningCheck.isSelected()));
+        core.config().setProperty("jarvis.voice.language", sttLanguageBox.getValue());
+        core.config().setProperty("jarvis.voice.maxRecordSeconds", String.valueOf(recordDurationSpinner.getValue()));
+        core.config().setProperty("jarvis.voice.ttsEngine", ttsEngineBox.getValue());
+        core.config().setProperty("jarvis.voice.ttsVoice", selectedVoice);
+        core.config().setProperty("jarvis.voice.ttsSpeed", String.valueOf(ttsSpeedSlider.getValue()));
+        core.config().setProperty("jarvis.voice.ttsVolume", String.valueOf(ttsVolumeSlider.getValue()));
+        core.config().setProperty("jarvis.voice.retainAudio", String.valueOf(retainAudioCheck.isSelected()));
+        core.config().saveUserConfig();
+
         try {
             core.settingsDao().saveVoiceSettings(vs);
-            voiceDiagnosticLog.setText("Saved voice configuration to PostgreSQL voice_settings table.");
+            voiceDiagnosticLog.setText("Saved voice configuration to ~/.jarvis/config/jarvis.properties and PostgreSQL.");
         } catch (SQLException e) {
-            voiceDiagnosticLog.setText("Applied voice settings in session (DB write note: " + e.getMessage() + ")");
+            voiceDiagnosticLog.setText("Saved voice settings to ~/.jarvis/config/jarvis.properties (DB note: " + e.getMessage() + ")");
         }
     }
 

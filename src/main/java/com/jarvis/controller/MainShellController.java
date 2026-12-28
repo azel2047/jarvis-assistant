@@ -78,6 +78,7 @@ public class MainShellController {
     private JarvisCore core;
     private final List<String> notifications = new ArrayList<>();
     private boolean drawerOpen = false;
+    private boolean spaceKeyDown = false;
 
     private MainAICoreView mainCoreView;
     private ConversationCenterView conversationView;
@@ -216,6 +217,43 @@ public class MainShellController {
                         action
                 );
             }
+
+            // Space = instant interrupt + listen (push-to-interrupt/talk when not typing in a text field); Esc = quiet stop
+            scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, event -> {
+                if (core == null) {
+                    return;
+                }
+                if (event.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
+                    event.consume();
+                    JarvisAsync.run(() -> {
+                        core.cancelActiveTask();
+                        return null;
+                    }, ok -> refreshHeaderTelemetry(), null);
+                    return;
+                }
+                if (event.getCode() == javafx.scene.input.KeyCode.SPACE
+                        && !event.isControlDown() && !event.isMetaDown() && !event.isAltDown()) {
+                    Node focus = scene.getFocusOwner();
+                    if (focus instanceof javafx.scene.control.TextInputControl) {
+                        return;
+                    }
+                    event.consume();
+                    if (spaceKeyDown) {
+                        return; // Ignore OS key-repeat while Space is held
+                    }
+                    spaceKeyDown = true;
+                    JarvisAsync.run(() -> {
+                        core.cancelActiveTask();
+                        core.voice().interruptAndListenAsync();
+                        return null;
+                    }, ok -> refreshHeaderTelemetry(), null);
+                }
+            });
+            scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_RELEASED, event -> {
+                if (event.getCode() == javafx.scene.input.KeyCode.SPACE) {
+                    spaceKeyDown = false;
+                }
+            });
         });
     }
 

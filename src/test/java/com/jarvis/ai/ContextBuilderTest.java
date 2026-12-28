@@ -48,4 +48,23 @@ class ContextBuilderTest {
         assertTrue(lastUserPayload.contains("SECURITY WARNING"));
         assertFalse(lastUserPayload.contains("```tool_call"));
     }
+
+    @Test
+    void filtersCorruptedSttMisreadTurnsOutOfConversationContext() {
+        ContextBuilder builder = new ContextBuilder(new PromptManager(), new PromptInjectionGuard());
+        OffsetDateTime now = OffsetDateTime.now();
+        List<Message> history = List.of(
+                new Message(1L, 3L, "USER", "Open Chrome.", null, null, null, null, null, 0, now),
+                new Message(2L, 3L, "ASSISTANT", "Verified launch of 'google-chrome' ()", null, null, null, null, null, 1, now),
+                new Message(3L, 3L, "USER", "Buka akun yang asylasi terlalu.", null, null, null, null, null, 0, now),
+                new Message(4L, 3L, "TOOL", "Failed (exit 1): Application 'akun yang asylasi terlalu' is not installed or registered on this system.", null, null, "open_application", "{}", "FAILED", 0, now),
+                new Message(5L, 3L, "ASSISTANT", "Failed (exit 1): Application 'akun yang asylasi terlalu' is not installed or registered on this system.", null, null, null, null, null, 1, now)
+        );
+
+        List<ChatTurn> turns = builder.buildConversationContext("- open_application", List.of(), List.of(), history, null, "Apa itu HTML?");
+        String joined = turns.stream().map(ChatTurn::content).reduce("", (a, b) -> a + "\n" + b);
+        assertFalse(joined.contains("akun yang asylasi terlalu"));
+        assertTrue(joined.contains("Open Chrome."));
+        assertTrue(turns.get(0).content().contains("VOICE & STT ANTI-HALLUCINATION PROTOCOL"));
+    }
 }

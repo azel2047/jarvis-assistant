@@ -52,7 +52,7 @@ public class MainAICoreView extends BorderPane {
         this.visualizer = new AICoreVisualizer(470, 470);
         this.visualizer.setId("aiCoreVisualizer");
 
-        this.stateLabel = new Label("IDLE • SAY \"HELLO JARVIS\"");
+        this.stateLabel = new Label("IDLE • SAY \"HELLO JARVIS\" OR PRESS SPACE");
         stateLabel.setId("coreStateLabel");
         stateLabel.getStyleClass().add("section-header");
 
@@ -147,15 +147,21 @@ public class MainAICoreView extends BorderPane {
         // Wire reactive state, audio waveform, and hands-free turn subtitles
         core.addStateListener(st -> JarvisAsync.ui(() -> {
             visualizer.setAssistantState(st);
-            String labelText = st == AssistantState.IDLE
-                    ? "IDLE • SAY \"HELLO JARVIS\""
-                    : st.label().toUpperCase();
+            String labelText = switch (st) {
+                case IDLE -> "IDLE • SAY \"HELLO JARVIS\" OR PRESS SPACE";
+                case SPEAKING, PROCESSING, EXECUTING -> st.label().toUpperCase() + " • PRESS SPACE TO INTERRUPT";
+                default -> st.label().toUpperCase();
+            };
             stateLabel.setText(labelText);
             refreshTelemetry();
         }));
 
         core.voice().addAudioLevelListener(rms -> JarvisAsync.ui(() -> visualizer.setAudioAmplitude(rms)));
 
+        core.voice().addUtteranceStartedListener(utterance -> JarvisAsync.ui(() -> {
+            userSubtitleLabel.setText("\"" + utterance + "\"");
+            assistantSubtitleLabel.setText("Processing...");
+        }));
         core.voice().addTurnCompletedListener(() -> JarvisAsync.ui(this::syncSubtitlesFromLatestTurn));
         refreshTelemetry();
     }
@@ -176,7 +182,7 @@ public class MainAICoreView extends BorderPane {
                     assistantSubtitleLabel.setText(trimForHud(streamed.toString()));
                 })),
                 res -> {
-                    if (streamed.isEmpty() && !res.responseText().isBlank()) {
+                    if (!res.responseText().isBlank()) {
                         assistantSubtitleLabel.setText(trimForHud(res.responseText()));
                     }
                     refreshTelemetry();

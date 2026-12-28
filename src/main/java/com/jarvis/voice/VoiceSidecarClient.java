@@ -35,6 +35,7 @@ public class VoiceSidecarClient implements AutoCloseable {
     private final AtomicLong reqSeq = new AtomicLong(1);
     private final Map<Long, CompletableFuture<JsonNode>> pendingRequests = new ConcurrentHashMap<>();
     private volatile DoubleConsumer wakeWordEventCallback;
+    private volatile java.util.function.Supplier<Map<String, String>> extraEnvSupplier;
 
     public VoiceSidecarClient(Path sidecarScript) {
         this(com.jarvis.util.RuntimePaths.resource(sidecarScript),
@@ -71,6 +72,10 @@ public class VoiceSidecarClient implements AutoCloseable {
         return "python3";
     }
 
+    public void setExtraEnvironmentSupplier(java.util.function.Supplier<Map<String, String>> supplier) {
+        this.extraEnvSupplier = supplier;
+    }
+
     public synchronized boolean ensureStarted() {
         if (process != null && process.isAlive()) {
             return true;
@@ -81,13 +86,24 @@ public class VoiceSidecarClient implements AutoCloseable {
         }
         try {
             ProcessBuilder pb = new ProcessBuilder(pythonBinary, sidecarScript.toAbsolutePath().toString());
+            Map<String, String> env = pb.environment();
             // GUI-launched IDEs (e.g. IntelliJ IDEA on macOS) omit /usr/local/bin and /opt/homebrew/bin from PATH
             if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
-                Map<String, String> env = pb.environment();
                 String currentPath = env.getOrDefault("PATH", "/usr/bin:/bin");
                 String extra = "/opt/homebrew/bin:/usr/local/bin";
                 if (!currentPath.contains("/usr/local/bin")) {
                     env.put("PATH", extra + ":" + currentPath);
+                }
+            }
+            java.util.function.Supplier<Map<String, String>> supplier = this.extraEnvSupplier;
+            if (supplier != null) {
+                Map<String, String> extraEnv = supplier.get();
+                if (extraEnv != null) {
+                    extraEnv.forEach((k, v) -> {
+                        if (k != null && v != null && !v.isBlank()) {
+                            env.put(k, v);
+                        }
+                    });
                 }
             }
             this.process = pb.start();
@@ -164,6 +180,10 @@ public class VoiceSidecarClient implements AutoCloseable {
                 }
             }
         } catch (IOException ignored) {
+        } finally {
+            IOException closedEx = new IOException("Python voice sidecar stdout closed");
+            pendingRequests.forEach((id, fut) -> fut.completeExceptionally(closedEx));
+            pendingRequests.clear();
         }
     }
 

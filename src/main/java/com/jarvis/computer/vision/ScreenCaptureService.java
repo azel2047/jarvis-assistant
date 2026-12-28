@@ -3,6 +3,7 @@ package com.jarvis.computer.vision;
 import com.jarvis.computer.OSAdapter.CommandOutcome;
 import com.jarvis.computer.OSAdapterRegistry;
 import com.jarvis.security.PermissionManager;
+import com.jarvis.util.OSDetector;
 
 import javax.imageio.ImageIO;
 import java.awt.GraphicsEnvironment;
@@ -42,15 +43,25 @@ public class ScreenCaptureService {
     ) {
     }
 
+    public record RecordingResult(
+            boolean success,
+            Path videoPath,
+            boolean recordingActive,
+            String message
+    ) {
+    }
+
     private final OSAdapterRegistry adapterRegistry;
     private final PermissionManager permissionManager;
     private final Path savedScreenshotsDir;
     private final AtomicBoolean captureInProgress = new AtomicBoolean(false);
     private final List<Path> savedHistory = Collections.synchronizedList(new ArrayList<>());
+    private volatile Process activeRecordingProcess;
+    private volatile Path activeRecordingPath;
 
     public ScreenCaptureService(OSAdapterRegistry adapterRegistry, PermissionManager permissionManager) {
         this(adapterRegistry, permissionManager,
-                Path.of(System.getProperty("user.home", "."), ".jarvis", "screenshots"));
+                Path.of(System.getProperty("user.home", "."), "Documents"));
     }
 
     public ScreenCaptureService(OSAdapterRegistry adapterRegistry, PermissionManager permissionManager, Path savedScreenshotsDir) {
@@ -86,7 +97,7 @@ public class ScreenCaptureService {
             Path targetFile;
             if (saveToHistory) {
                 Files.createDirectories(savedScreenshotsDir);
-                targetFile = savedScreenshotsDir.resolve("jarvis_capture_" + TS_FMT.format(Instant.now()) + ".png");
+                targetFile = savedScreenshotsDir.resolve("jarvis_screenshot_" + TS_FMT.format(Instant.now()) + ".png");
             } else {
                 targetFile = Files.createTempFile("jarvis_ephemeral_screen_", ".png");
                 targetFile.toFile().deleteOnExit();
@@ -147,6 +158,93 @@ public class ScreenCaptureService {
         } finally {
             captureInProgress.set(false);
         }
+    }
+
+    public synchronized RecordingResult startScreenRecording(int durationSeconds, String actor) {
+        var decision = permissionManager.authorize(
+                "capture_screen",
+                durationSeconds > 0
+                        ? "Record screen for " + durationSeconds + " seconds to Documents"
+                        : "Start screen recording to Documents",
+                "{\"durationSeconds\":" + durationSeconds + "}",
+                actor
+        );
+        if (!decision.permitted()) {
+            return new RecordingResult(false, null, isRecordingInProgress(), decision.reason());
+        }
+        if (isRecordingInProgress()) {
+            return new RecordingResult(false, activeRecordingPath, true,
+                    "Rekaman layar sedang berjalan ke " + activeRecordingPath + ". Ucapkan 'stop rekaman' untuk menghentikan.");
+        }
+        if (!OSDetector.isMac()) {
+            return new RecordingResult(false, null, false,
+                    "Built-in screen recording currently uses macOS screencapture.");
+        }
+        try {
+            Files.createDirectories(savedScreenshotsDir);
+            Path outFile = savedScreenshotsDir.resolve("jarvis_recording_" + TS_FMT.format(Instant.now()) + ".mov");
+            List<String> cmd = new ArrayList<>();
+            cmd.add("screencapture");
+            cmd.add("-v");
+            cmd.add("-x");
+            if (durationSeconds > 0) {
+                cmd.add("-V");
+                cmd.add(String.valueOf(Math.min(3600, durationSeconds)));
+            }
+            cmd.add(outFile.toAbsolutePath().toString());
+            Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            this.activeRecordingProcess = proc;
+            this.activeRecordingPath = outFile;
+            String msg = durationSeconds > 0
+                    ? "Rekaman layar dimulai selama " + durationSeconds + " detik. Disimpan di " + outFile
+                    : "Rekaman layar dimulai. Disimpan di " + outFile + ". Ucapkan 'stop rekaman' untuk berhenti.";
+            return new RecordingResult(true, outFile, true, msg);
+        } catch (IOException e) {
+            return new RecordingResult(false, null, false, "Gagal memulai rekaman layar: " + e.getMessage());
+        }
+    }
+
+    public synchronized RecordingResult stopScreenRecording() {
+        Process proc = this.activeRecordingProcess;
+        Path path = this.activeRecordingPath;
+        if (proc == null) {
+            return new RecordingResult(false, null, false, "Tidak ada rekaman layar yang sedang berjalan.");
+        }
+        try {
+            if (proc.isAlive()) {
+                // SIGINT lets macOS screencapture finalize the .mov container cleanly
+                try {
+                    new ProcessBuilder("kill", "-INT", String.valueOf(proc.pid())).start().waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception ignored) {
+                    proc.destroy();
+                }
+                if (!proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    proc.destroyForcibly();
+                }
+            }
+            boolean exists = path != null && Files.exists(path);
+            return new RecordingResult(
+                    exists,
+                    path,
+                    false,
+                    exists ? "Rekaman layar selesai dan disimpan di " + path : "Rekaman layar dihentikan."
+            );
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return new RecordingResult(false, path, false, "Penghentian rekaman terinterupsi.");
+        } finally {
+            this.activeRecordingProcess = null;
+            this.activeRecordingPath = null;
+        }
+    }
+
+    public boolean isRecordingInProgress() {
+        Process p = this.activeRecordingProcess;
+        return p != null && p.isAlive();
+    }
+
+    public Path outputDirectory() {
+        return savedScreenshotsDir;
     }
 
     public boolean isCaptureInProgress() {

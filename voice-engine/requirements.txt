@@ -1,5 +1,8 @@
 # J.A.R.V.I.S Isolated Local Voice Engine Sidecar Dependencies
 numpy>=1.26.0
 sounddevice>=0.4.6
-openwakeword>=0.6.0
-onnxruntime>=1.17.0
+google-genai>=1.0.0
+python-dotenv>=1.0.0
+# Optional local wake-word (requires Python <=3.12 wheels on some platforms):
+# openwakeword>=0.6.0
+# onnxruntime>=1.17.0

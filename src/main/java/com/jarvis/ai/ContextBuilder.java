@@ -58,9 +58,10 @@ public class ContextBuilder {
         turns.add(new ChatTurn("SYSTEM", sys.toString()));
 
         if (recentMessages != null) {
-            int start = Math.max(0, recentMessages.size() - 16);
-            for (int i = start; i < recentMessages.size(); i++) {
-                Message m = recentMessages.get(i);
+            List<Message> cleanHistory = filterCorruptedHistory(recentMessages);
+            int start = Math.max(0, cleanHistory.size() - 12);
+            for (int i = start; i < cleanHistory.size(); i++) {
+                Message m = cleanHistory.get(i);
                 if ("TOOL".equalsIgnoreCase(m.role())) {
                     turns.add(new ChatTurn("USER", "[VERIFIED_TOOL_RESULT tool=\"" + m.toolName() + "\" status=\"" + m.toolStatus() + "\"]\n" + m.content()));
                 } else {
@@ -78,5 +79,34 @@ public class ContextBuilder {
 
         turns.add(new ChatTurn("USER", userPayload.toString()));
         return turns;
+    }
+
+    /**
+     * Excludes failed direct-intent misread noise (e.g. bogus app-not-installed dumps or offline error walls)
+     * so corrupted STT turns do not poison subsequent LLM reasoning.
+     */
+    static List<Message> filterCorruptedHistory(List<Message> messages) {
+        List<Message> filtered = new ArrayList<>(messages.size());
+        for (int i = 0; i < messages.size(); i++) {
+            Message m = messages.get(i);
+            String c = m.content() == null ? "" : m.content();
+            if (isCorruptedDiagnosticNoise(c)) {
+                // Also drop the immediately preceding misheard USER turn if it triggered this direct error
+                if (!filtered.isEmpty() && "USER".equalsIgnoreCase(filtered.get(filtered.size() - 1).role())) {
+                    filtered.remove(filtered.size() - 1);
+                }
+                continue;
+            }
+            if ("TOOL".equalsIgnoreCase(m.role()) && "FAILED".equalsIgnoreCase(m.toolStatus()) && c.contains("is not installed or registered")) {
+                continue;
+            }
+            filtered.add(m);
+        }
+        return filtered;
+    }
+
+    private static boolean isCorruptedDiagnosticNoise(String content) {
+        return content.startsWith("Failed (exit 1): Application '")
+                || content.contains("Relevant stored memories available locally while AI inference is offline:");
     }
 }

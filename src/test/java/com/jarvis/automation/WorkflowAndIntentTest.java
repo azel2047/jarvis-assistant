@@ -197,5 +197,44 @@ class WorkflowAndIntentTest {
         assertTrue(pauseRes.handled());
         assertTrue(pauseRes.responseText().contains("paused"));
         assertTrue(router.tryHandleDirectIntent("play music").handled());
+
+        // 7. Indonesian phonetic app alias ("Buka Krom.") works, while garbled STT ("Buka akun yang asylasi terlalu.") does NOT launch bogus app
+        var kromRes = router.tryHandleDirectIntent("Buka Krom.");
+        assertTrue(kromRes.handled());
+        assertEquals("open_application", kromRes.toolName());
+        assertTrue(kromRes.toolSuccess());
+        assertFalse(router.tryHandleDirectIntent("Buka akun yang asylasi terlalu.").handled());
+
+        // 8. Real-world Whisper Indonesian WhatsApp transcripts (comma after 'ke', period after name, STT typos)
+        java.util.List<String> capturedApprovalSummaries = new java.util.ArrayList<>();
+        approvals.setInteractiveApprovalHandler(req -> {
+            capturedApprovalSummaries.add(req.actionSummary());
+            return CompletableFuture.completedFuture(false);
+        });
+
+        var waComma = router.tryHandleDirectIntent("Kirim WhatsApp ke, gilang, lang, lu dimana?");
+        assertTrue(waComma.handled());
+        assertEquals("send_whatsapp", waComma.toolName());
+
+        var waPeriod = router.tryHandleDirectIntent("Kirim WhatsApp ke Love. Kamu dimana sayang?");
+        assertTrue(waPeriod.handled());
+        assertEquals("send_whatsapp", waPeriod.toolName());
+
+        var waTypo = router.tryHandleDirectIntent("Kira mau ya ke gilang, lang belikan warokok?");
+        assertTrue(waTypo.handled());
+        assertEquals("send_whatsapp", waTypo.toolName());
+
+        assertEquals(
+                List.of(
+                        "Send WhatsApp message to 'gilang'",
+                        "Send WhatsApp message to 'Love'",
+                        "Send WhatsApp message to 'gilang'"
+                ),
+                capturedApprovalSummaries
+        );
+
+        // 9. Default ScreenCaptureService output directory is ~/Documents
+        ScreenCaptureService defaultCap = new ScreenCaptureService(osReg, pm);
+        assertEquals(Path.of(System.getProperty("user.home", "."), "Documents"), defaultCap.outputDirectory());
     }
 }

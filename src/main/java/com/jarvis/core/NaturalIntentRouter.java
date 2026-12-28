@@ -41,8 +41,10 @@ public class NaturalIntentRouter {
     private static final Pattern OPEN_PROJECT_PATTERN = Pattern.compile("(?i)(?:open\\s+(?:my\\s+)?|buka\\s+proyek\\s+)([a-zA-Z0-9_\\-]+)\\s+project");
     private static final Pattern OPEN_APP_PATTERN = Pattern.compile("(?i)^(?:hey\\s+jarvis[,\\s]+|jarvis[,\\s]+)?(?:please\\s+|tolong\\s+)?(?:open|launch|buka|jalankan)\\s+(.+)$");
     private static final Pattern COMPOUND_PROMPT_PATTERN = Pattern.compile("(?i)\\b(?:terus|trus|lalu|kemudian|sambil|dan|then|and|also|cek|check|lihat|cari|apakah|tanya|bilang)\\b|\\?");
+    private static final Pattern GARBLED_NON_APP_WORDS = Pattern.compile("(?i)\\b(?:yang|itu|ini|tidak|terlalu|akun|kenapa|gimana|bagaimana|apa|untuk|dengan|dari|atau|kalau|kalo)\\b");
     private static final Pattern WEB_SEARCH_PATTERN = Pattern.compile("(?i)(?:search\\s+the\\s+web\\s+for|search\\s+for|cari\\s+di\\s+web\\s+tentang|cari\\s+informasi)\\s+(.+)");
     private static final Pattern WEATHER_PATTERN = Pattern.compile("(?i)(?:weather\\s+in|what(?:'s|\\s+is)\\s+the\\s+weather(?:\\s+in)?|cuaca\\s+di)\\s*([a-zA-Z\\s]*)");
+    private static final Pattern RECORD_DURATION_PATTERN = Pattern.compile("(?i)(\\d{1,4})\\s*(?:detik|second|seconds|sec|s)\\b");
 
     public record DirectIntentOutcome(boolean handled, String toolName, boolean toolSuccess, String responseText) {
     }
@@ -149,7 +151,22 @@ public class NaturalIntentRouter {
             return new DirectIntentOutcome(true, "system_info", true, telemetry.formattedSummary());
         }
 
-        // 6. Screen capture & Visual analysis ("Take a screenshot", "screenshot layar", "Analyze my screen", "kenapa error ini?")
+        // 6. Screen capture, Screen recording & Visual analysis
+        if (lower.contains("stop record") || lower.contains("stop rekaman") || lower.contains("hentikan rekaman")
+                || lower.contains("berhenti rekam") || lower.contains("stop screen recording")) {
+            var rec = screenCapture.stopScreenRecording();
+            return new DirectIntentOutcome(true, "record_screen", rec.success(), rec.message());
+        }
+        if (lower.contains("record layar") || lower.contains("rekam layar") || lower.contains("screen record")
+                || lower.contains("record screen") || lower.contains("rekaman layar")) {
+            int duration = 0;
+            Matcher dm = RECORD_DURATION_PATTERN.matcher(cleaned);
+            if (dm.find()) {
+                duration = Integer.parseInt(dm.group(1));
+            }
+            var rec = screenCapture.startScreenRecording(duration, "OPERATOR");
+            return new DirectIntentOutcome(true, "record_screen", rec.success(), rec.message());
+        }
         if (lower.contains("analyze my screen") || lower.contains("kenapa error ini") || lower.contains("analisis layar")) {
             String analysis = visualAnalysis.analyzeLiveScreen(cleaned, false, "OPERATOR");
             return new DirectIntentOutcome(true, "capture_screen", !analysis.startsWith("Unable to analyze"), analysis);
@@ -280,8 +297,10 @@ public class NaturalIntentRouter {
             if (webOutcome.isPresent()) {
                 return webOutcome.get();
             }
-            // Let multi-step or conversational prompts (e.g. "buka chrome terus cek ...") go to LLM + tool calling
-            if (COMPOUND_PROMPT_PATTERN.matcher(target).find() || target.split("\\s+").length > 4) {
+            // Let multi-step, conversational, or garbled STT phrases fall through to LLM clarification / tool calling
+            if (COMPOUND_PROMPT_PATTERN.matcher(target).find()
+                    || GARBLED_NON_APP_WORDS.matcher(target).find()
+                    || target.split("\\s+").length > 3) {
                 return new DirectIntentOutcome(false, null, false, "");
             }
             CommandOutcome out = systemControl.launcher().launchApplication(userId, target, "OPERATOR");
@@ -295,9 +314,9 @@ public class NaturalIntentRouter {
         boolean play = lower.matches(".*\\b(?:play|putar|nyalakan)\\s+(?:music|musik|lagu|laguku|song|musiknya|lagu ini)\\b.*")
                 || lower.matches(".*\\b(?:buka|open)\\s+spotify\\s*(?:and|dan|terus|lalu)?\\s*(?:play|putar)?\\s*.*")
                 && lower.matches(".*\\b(?:play|putar|music|musik|lagu)\\b.*");
-        boolean pause = lower.matches(".*\\b(?:pause|jeda)\\s+(?:music|musik|lagu|lagunya|song|spotify)\\b.*");
-        boolean next = lower.matches(".*\\b(?:next|skip)\\s+(?:track|lagu|song|musik)\\b.*");
-        boolean previous = lower.matches(".*\\b(?:previous|prev|lagu sebelumnya|kembali ke lagu sebelumnya)\\b.*");
+        boolean pause = lower.matches(".*\\b(?:pause|jeda|hentikan|stop)\\s+(?:music|musik|lagu|lagunya|song|spotify)\\b.*");
+        boolean next = lower.matches(".*\\b(?:(?:next|skip)\\s+(?:track|lagu|song|musik)|lagu\\s+berikutnya|musik\\s+berikutnya)\\b.*");
+        boolean previous = lower.matches(".*\\b(?:previous|prev|lagu\\s+sebelumnya|kembali\\s+ke\\s+lagu\\s+sebelumnya)\\b.*");
 
         String action = play ? "PLAY" : pause ? "PAUSE" : next ? "NEXT" : previous ? "PREVIOUS" : null;
         if (action == null) {
@@ -330,13 +349,13 @@ public class NaturalIntentRouter {
         // "chat wa Aldo halo bro"
         // "send whatsapp to Aldo saying hello"
         Pattern waIndo = Pattern.compile(
-                "(?i)^(?:tolong\\s+)?(?:kirim(?:kan)?\\s+)?(?:pesan\\s+|chat\\s+)?(?:(?:whatsapp|wa)\\s+)?(?:ke\\s+)(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
+                "(?i)^(?:tolong\\s+)?(?:(?:kirim(?:kan)?|kira(?:\\s+yang|\\s+mau\\s+ya)?|kiring)\\s+)?(?:pesan\\s+|chat\\s+)?(?:(?:whatsapp|wa)\\s+)?(?:ke[,:;.\\s]+)(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)[.,:;!?]?\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
         );
         Pattern waIndoShort = Pattern.compile(
-                "(?i)^(?:tolong\\s+)?(?:kirim(?:kan)?\\s+)?(?:pesan\\s+|chat\\s+)?(?:whatsapp|wa)\\s+(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
+                "(?i)^(?:tolong\\s+)?(?:(?:kirim(?:kan)?|kira|kiring)\\s+)?(?:pesan\\s+|chat\\s+)?(?:whatsapp|wa)[,:;.\\s]+(?:ke[,:;.\\s]+)?(?:nomor\\s+|kontak\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)[.,:;!?]?\\s+(?:bilang|isi(?:nya)?|pesan(?:nya)?|kalau|kalo|bahwa|suruh|minta|tanya|kasih\\s+tahu|beritahu|:)?\\s*(.+)$"
         );
         Pattern waEn = Pattern.compile(
-                "(?i)^(?:please\\s+)?(?:send\\s+(?:a\\s+)?)?(?:whatsapp|wa|message)(?:\\s+message)?\\s+(?:to\\s+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)\\s+(?:saying|that|message|:)?\\s*(.+)$"
+                "(?i)^(?:please\\s+)?(?:send\\s+(?:a\\s+)?)?(?:whatsapp|wa|message)(?:\\s+message)?\\s+(?:to[,:;.\\s]+)?([a-zA-Z0-9_+\\-]+(?:\\s+(?-i:[A-Z])[a-zA-Z0-9_\\-]*)?)[.,:;!?]?\\s+(?:saying|that|message|:)?\\s*(.+)$"
         );
         Matcher m = waIndo.matcher(cleaned);
         if (!m.matches()) {
@@ -348,7 +367,7 @@ public class NaturalIntentRouter {
         if (!m.matches()) {
             return Optional.empty();
         }
-        String recipient = m.group(1).trim();
+        String recipient = m.group(1).replaceAll("^[,:;.!?\\s]+|[,:;.!?\\s]+$", "").trim();
         String msg = m.group(2).trim();
         // Keep "suruh ..." / "minta ..." / "tanya ..." inside the message when spoken naturally
         String fullLower = cleaned.toLowerCase(Locale.ROOT);
@@ -453,6 +472,8 @@ public class NaturalIntentRouter {
     }
 
     private String stripWakePrefix(String text) {
-        return text.replaceFirst("(?i)^(?:(?:hey|hi|hello|halo|hai|ok|okay)\\s+)?jarvis[,:\\s]+", "").trim();
+        return com.jarvis.voice.VoiceEngineService.extractCommandAfterWake(text)
+                .filter(s -> !s.isBlank())
+                .orElseGet(() -> text.replaceFirst("(?i)^(?:(?:hey|hi|hello|halo|hai|ok|okay)\\s+)?jarvis[,:.!?\\s]+", "").trim());
     }
 }
